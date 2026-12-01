@@ -88,6 +88,8 @@ internal sealed class ScanServiceTests {
     var initial = events.Current;
 
     orchestrator.PublishProgress();
+    Assert.That( await events.MoveNextAsync(), Is.True );
+    var progress = events.Current;
     orchestrator.Complete();
 
     var remaining = new List<ScanEventData>();
@@ -95,7 +97,7 @@ internal sealed class ScanServiceTests {
       remaining.Add( events.Current );
     }
 
-    var allEvents = new[] { initial }.Concat( remaining ).ToArray();
+    var allEvents = new[] { initial, progress }.Concat( remaining ).ToArray();
     using ( Assert.EnterMultipleScope() ) {
       Assert.That( allEvents.Select( scanEvent => scanEvent.EventId ), Is.EqualTo( new long[] { 1, 2, 3 } ) );
       Assert.That( allEvents.Select( scanEvent => scanEvent.Status ), Is.EqualTo(

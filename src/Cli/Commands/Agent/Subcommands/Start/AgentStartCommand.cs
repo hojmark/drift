@@ -17,7 +17,6 @@ namespace Drift.Cli.Commands.Agent.Subcommands.Start;
 internal class AgentStartCommand : CommandBase<AgentStartParameters, AgentStartCommandHandler> {
   internal AgentStartCommand( IServiceProvider provider ) : base( "start", "Start a local Drift agent", provider ) {
     Options.Add( AgentStartParameters.Options.Port );
-    Options.Add( AgentStartParameters.Options.Id );
   }
 
   protected override AgentStartParameters CreateParameters( ParseResult result ) {

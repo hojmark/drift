@@ -16,24 +16,13 @@ internal record AgentStartParameters : BaseParameters {
       Description =
         $"Set the server port (server-to-agent communication). Must match the port exposed by the server. [default: {AgentOptions.DefaultPort}]"
     };
-
-    // TODO remove after hub-and-spoke transition?
-    internal static readonly Option<string> Id = new("--id") {
-      Description = "Set a specific agent ID (for testing purposes)", Hidden = true
-    };
   }
 
   internal AgentStartParameters( ParseResult parseResult ) : base( parseResult ) {
     Port = parseResult.GetValue( Options.Port );
-    Id = parseResult.GetValue( Options.Id );
   }
 
   public ushort? Port {
-    get;
-    set;
-  }
-
-  public string? Id {
     get;
     set;
   }

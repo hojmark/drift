@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Drift.Cli.Abstractions;
+using Drift.Cli.Commands.Common;
 using Drift.Cli.Commands.Common.Commands;
 using Drift.Cli.Commands.Scan.Interactive;
 using Drift.Cli.Commands.Scan.Interactive.Input;
@@ -60,6 +61,7 @@ internal sealed class ScanCommandHandler(
   IInterfaceSubnetProvider interfaceSubnetProvider,
   ISpecFileProvider specProvider,
   EnvironmentTargetProvider targetProvider,
+  ParseResultHolder parseResultHolder,
   IServiceProvider serviceProvider
 ) : ICommandHandler<ScanParameters> {
   public async Task<int> Invoke( ScanParameters parameters, CancellationToken cancellationToken ) {
@@ -75,6 +77,17 @@ internal sealed class ScanCommandHandler(
     }
 
     if ( target.Kind == EnvironmentTargetKind.Server ) {
+      if ( parameters.SpecFile is not null ) {
+#pragma warning disable RS0030
+#pragma warning disable S6966
+        parseResultHolder.ParseResult.InvocationConfiguration.Error.WriteLine(
+          "Warning: The supplied spec file is ignored; server scans use the server's spec. " +
+          "Use 'drift spec apply <file>' to update it."
+        );
+#pragma warning restore S6966
+#pragma warning restore RS0030
+      }
+
       return await RunServerScanAsync( parameters, target, cancellationToken );
     }
 

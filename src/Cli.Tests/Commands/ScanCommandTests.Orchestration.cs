@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Drift.Cli.Abstractions;
 using Drift.Cli.Tests.Utils.Agent;
 using Drift.Cli.Tests.Utils.Network.Firewall;
@@ -6,6 +7,36 @@ using Drift.Cli.Tests.Utils.Network.Topology;
 namespace Drift.Cli.Tests.Commands;
 
 internal sealed partial class ScanCommandTests {
+  [TestCase( "scan ignored.spec.yaml" )]
+  [TestCase( "scan ignored.spec.yaml -o json" )]
+  [TestCase( "scan ignored.spec.yaml -o log" )]
+  public async Task ServerScan_WithExplicitSpec_WarnsAndUsesServerSpec( string command ) {
+    await using var harness = await AgentTestHarness.CreateAsync( Topologies.SingleAgentEmptyResults() );
+
+    var result = await harness.RunCliAsync( command );
+
+    using ( Assert.EnterMultipleScope() ) {
+      Assert.That( result.ScanExitCode, Is.EqualTo( ExitCodes.Success ) );
+      Assert.That( result.ScanError, Does.Contain( "The supplied spec file is ignored" ) );
+      Assert.That( result.ScanError, Does.Contain( "drift spec apply <file>" ) );
+      if ( command.EndsWith( "-o json", StringComparison.Ordinal ) ) {
+        Assert.DoesNotThrow( () => JsonDocument.Parse( result.ScanOutput ).Dispose() );
+      }
+    }
+  }
+
+  [Test]
+  public async Task ServerScan_WithoutExplicitSpec_DoesNotWarn() {
+    await using var harness = await AgentTestHarness.CreateAsync( Topologies.SingleAgentEmptyResults() );
+
+    var result = await harness.RunCliAsync( "scan" );
+
+    using ( Assert.EnterMultipleScope() ) {
+      Assert.That( result.ScanExitCode, Is.EqualTo( ExitCodes.Success ) );
+      Assert.That( result.CombinedOutput, Does.Not.Contain( "The supplied spec file is ignored" ) );
+    }
+  }
+
   [Test]
   public async Task WithAgents_TwoDisjointSubnets_CombinesResults() {
     // Arrange

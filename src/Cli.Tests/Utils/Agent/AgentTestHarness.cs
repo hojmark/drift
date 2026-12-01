@@ -285,7 +285,7 @@ internal sealed class AgentTestHarness : IAsyncDisposable {
           .ToList();
         return new SubnetScanResult {
           CidrBlock = pair.Key,
-          DiscoveredDevices = devices,
+          DiscoveredDevices = devices.ToImmutableArray(),
           Metadata = new Metadata { StartedAt = DateTime.UtcNow, EndedAt = DateTime.UtcNow },
           Status = ScanResultStatus.Success,
           DiscoveryAttempts = devices

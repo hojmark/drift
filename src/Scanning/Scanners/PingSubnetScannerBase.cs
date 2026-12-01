@@ -146,7 +146,7 @@ internal abstract class PingSubnetScannerBase : ISubnetScanner {
     return ipRange.Take( (int) completed ).Select( ip => new IpV4Address( ip ) ).ToImmutableHashSet();
   }
 
-  private static List<DiscoveredDevice> ToDiscoveredDevices(
+  private static ImmutableArray<DiscoveredDevice> ToDiscoveredDevices(
     ConcurrentBag<( IPAddress Ip, bool Success, string? Hostname)> pingReplies,
     ArpTable arpTable
   ) {
@@ -154,7 +154,7 @@ internal abstract class PingSubnetScannerBase : ISubnetScanner {
 
     return pingReplies.Where( r => r.Success ).Select( pingReply =>
       new DiscoveredDevice { Addresses = CreateAddresses( pingReply ) }
-    ).ToList();
+    ).ToImmutableArray();
 
     List<IDeviceAddress> CreateAddresses( (IPAddress Ip, bool Success, string? Hostname) pingReply ) {
       IpV4Address ip = new IpV4Address( pingReply.Ip );

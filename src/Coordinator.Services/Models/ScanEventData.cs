@@ -1,4 +1,4 @@
-using System.Text.Json;
+using Drift.Domain.Scan;
 
 namespace Drift.Coordinator.Services.Models;
 
@@ -7,5 +7,5 @@ public sealed record ScanEventData(
   Guid ScanId,
   ScanStatus Status,
   byte Progress,
-  JsonElement? Result = null
+  NetworkScanResult? Result = null
 );

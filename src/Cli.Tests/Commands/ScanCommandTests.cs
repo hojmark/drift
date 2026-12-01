@@ -311,7 +311,7 @@ internal sealed partial class ScanCommandTests {
               ? [
                 new SubnetScanResult {
                   CidrBlock = DefaultInterface.UnicastAddress!.Value,
-                  DiscoveredDevices = discoveredDevices,
+                  DiscoveredDevices = discoveredDevices.ToImmutableArray(),
                   Metadata = new Metadata { StartedAt = default, EndedAt = default },
                   Status = ScanResultStatus.Success,
                   // TODO could/should also include ip's of non-discovered devices?
@@ -332,7 +332,7 @@ internal sealed partial class ScanCommandTests {
         iface => iface.UnicastAddress!.Value,
         iface => new SubnetScanResult {
           CidrBlock = iface.UnicastAddress!.Value,
-          DiscoveredDevices = discoveredDevices,
+          DiscoveredDevices = discoveredDevices.ToImmutableArray(),
           Metadata = new Metadata { StartedAt = default, EndedAt = default },
           Status = ScanResultStatus.Success,
           DiscoveryAttempts = discoveredDevices.Select( d =>

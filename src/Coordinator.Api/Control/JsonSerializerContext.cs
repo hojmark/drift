@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Drift.Coordinator.Api.Control.Dtos;
 using Drift.Coordinator.Api.Control.JsonConverters;
+using Drift.Domain.Scan;
 using Drift.Serialization.Converters;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -13,6 +14,10 @@ namespace Drift.Coordinator.Api.Control;
   Converters = [
     typeof(AgentIdConverter),
     typeof(CidrBlockJsonConverter),
+    typeof(DeviceAddressConverter),
+    typeof(IpV4AddressSetConverter),
+    typeof(PercentageConverter),
+    typeof(JsonStringEnumConverter<ScanResultStatus>),
     typeof(JsonStringEnumConverter<AgentEnrollmentStatusDto>),
     typeof(JsonStringEnumConverter<AgentConnectionStatusDto>),
     typeof(JsonStringEnumConverter<ScanStatusDto>)

@@ -29,7 +29,7 @@ internal sealed class ScanSubnetRequestHandler(
       Logger.LogInformation(
         "Scan complete for {Cidr}: {DeviceCount} devices found",
         request.Cidr,
-        result.DiscoveredDevices.Count
+        result.DiscoveredDevices.Length
       );
 
       var finalResponse = new ScanSubnetResponse { Result = result };

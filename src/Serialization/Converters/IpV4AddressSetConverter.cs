@@ -5,8 +5,8 @@ using Drift.Domain.Device.Addresses;
 
 namespace Drift.Serialization.Converters;
 
-public sealed class IpV4AddressSetConverter : JsonConverter<IReadOnlySet<IpV4Address>> {
-  public override IReadOnlySet<IpV4Address>? Read(
+public sealed class IpV4AddressSetConverter : JsonConverter<ImmutableHashSet<IpV4Address>> {
+  public override ImmutableHashSet<IpV4Address>? Read(
     ref Utf8JsonReader reader,
     Type typeToConvert,
     JsonSerializerOptions options
@@ -22,7 +22,11 @@ public sealed class IpV4AddressSetConverter : JsonConverter<IReadOnlySet<IpV4Add
         return builder.ToImmutable();
       }
 
-      var ipAddress = JsonSerializer.Deserialize<string>( ref reader, options );
+      if ( reader.TokenType is not (JsonTokenType.String or JsonTokenType.Null) ) {
+        throw new JsonException( "Expected an IPv4 address string" );
+      }
+
+      var ipAddress = reader.GetString();
       if ( ipAddress != null ) {
         builder.Add( new IpV4Address( ipAddress ) );
       }
@@ -31,11 +35,15 @@ public sealed class IpV4AddressSetConverter : JsonConverter<IReadOnlySet<IpV4Add
     throw new JsonException( "Unexpected end of JSON" );
   }
 
-  public override void Write( Utf8JsonWriter writer, IReadOnlySet<IpV4Address> value, JsonSerializerOptions options ) {
+  public override void Write(
+    Utf8JsonWriter writer,
+    ImmutableHashSet<IpV4Address> value,
+    JsonSerializerOptions options
+  ) {
     writer.WriteStartArray();
 
     foreach ( var ip in value ) {
-      JsonSerializer.Serialize( writer, ip.Value, options );
+      writer.WriteStringValue( ip.Value );
     }
 
     writer.WriteEndArray();

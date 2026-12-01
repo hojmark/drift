@@ -24,7 +24,7 @@ internal sealed class ProgressUpdatePolicy {
 
   private void OnResultUpdated( object? sender, SubnetScanResult result ) {
     var progressPercentage = result.Progress.Value;
-    var deviceCount = result.DiscoveredDevices.Count;
+    var deviceCount = result.DiscoveredDevices.Length;
     var now = DateTime.UtcNow;
 
     bool progressThresholdReached = progressPercentage >= _lastProgressPercentage + 5;

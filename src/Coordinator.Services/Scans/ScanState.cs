@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using Drift.Coordinator.Services.Models;
 using Drift.Domain.Scan;
 
@@ -71,11 +70,7 @@ internal sealed class ScanState( Guid id, int no ) {
         id,
         status,
         progress,
-#pragma warning disable SA1118
-        partialResult is null
-          ? null
-          : JsonSerializer.SerializeToElement( partialResult, ScanJsonSerializerContext.Default.NetworkScanResult )
-#pragma warning restore SA1118
+        partialResult
       );
       Publish( scanEvent );
     }
@@ -95,7 +90,7 @@ internal sealed class ScanState( Guid id, int no ) {
         id,
         _status,
         _progress,
-        JsonSerializer.SerializeToElement( result, ScanJsonSerializerContext.Default.NetworkScanResult )
+        _result
       );
       Publish( scanEvent );
       _finished = true;

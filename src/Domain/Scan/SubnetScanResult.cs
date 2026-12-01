@@ -11,7 +11,8 @@ public class SubnetScanResult : ScanResultBase {
     init;
   }
 
-  public IReadOnlyCollection<DiscoveredDevice> DiscoveredDevices {
+  // TODO full subtree should be immutable!
+  public ImmutableArray<DiscoveredDevice> DiscoveredDevices {
     get;
     init;
   } = [];
@@ -22,7 +23,7 @@ public class SubnetScanResult : ScanResultBase {
     init;
   }
 
-  public IReadOnlySet<IpV4Address> DiscoveryAttempts {
+  public ImmutableHashSet<IpV4Address> DiscoveryAttempts {
     get;
     init;
   } = ImmutableHashSet<IpV4Address>.Empty;

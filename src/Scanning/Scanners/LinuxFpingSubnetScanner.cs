@@ -53,7 +53,7 @@ internal sealed class LinuxFpingSubnetScanner : ISubnetScanner {
           Metadata = new Metadata { StartedAt = startedAt },
           CidrBlock = options.Cidr,
           Status = ScanResultStatus.InProgress,
-          DiscoveredDevices = discoveredDevices,
+          DiscoveredDevices = discoveredDevices.ToImmutableArray(),
           DiscoveryAttempts = discoveredDevices
             .SelectMany( device => device.Addresses.OfType<IpV4Address>() )
             .ToImmutableHashSet(),

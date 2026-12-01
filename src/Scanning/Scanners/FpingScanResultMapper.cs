@@ -45,7 +45,7 @@ internal static class FpingScanResultMapper {
       Metadata = new Metadata { StartedAt = startedAt, EndedAt = endedAt },
       Status = status,
       CidrBlock = cidr,
-      DiscoveredDevices = discoveredDevices,
+      DiscoveredDevices = discoveredDevices.ToImmutableArray(),
       DiscoveryAttempts = discoveryAttempts,
       ErrorMessage = errorMessage
     };

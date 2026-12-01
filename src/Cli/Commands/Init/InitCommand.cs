@@ -195,7 +195,7 @@ internal class InitCommandHandler(
         output.Log.LogInformation( "Scan completed" );
         output.Log.LogDebug(
           "Found {Count} devices",
-          result.Subnets.Select( subnet => subnet.DiscoveredDevices.Count ).Sum()
+          result.Subnets.Select( subnet => subnet.DiscoveredDevices.Length ).Sum()
         );
         output.Log.LogInformation( "Writing spec: {SpecPath}", specPath );
 

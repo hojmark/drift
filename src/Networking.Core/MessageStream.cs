@@ -12,6 +12,7 @@ public sealed class MessageStream : IMessageStream {
   private static int _instanceCounter;
   private readonly IAsyncStreamReader<Message> _reader;
   private readonly IAsyncStreamWriter<Message> _writer;
+  private readonly OrderedMessageWriter _orderedWriter;
   private readonly MessageDispatcher _dispatcher;
   private readonly ILogger _logger;
   private readonly CancellationTokenSource _connectionCancellation;
@@ -57,6 +58,7 @@ public sealed class MessageStream : IMessageStream {
     _logger = logger;
     // Forward cancellation from the owner while also allowing the stream to cancel itself during disposal.
     _connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource( cancellationToken );
+    _orderedWriter = new OrderedMessageWriter( writer, _connectionCancellation.Token );
 
     ReadTask = Task.Run(
       ReadLoopAsync,
@@ -87,9 +89,7 @@ public sealed class MessageStream : IMessageStream {
     private init;
   }
 
-  public async Task SendAsync( Message message ) {
-    await _writer.WriteAsync( message, _connectionCancellation.Token );
-  }
+  public Task SendAsync( Message message ) => _orderedWriter.WriteAsync( message );
 
   private async Task ReadLoopAsync() {
     _logger.LogDebug( "Read loop starting (waiting)..." );
@@ -187,6 +187,7 @@ public sealed class MessageStream : IMessageStream {
     _logger.LogTrace( "Disposing {MessageStream}", this );
     await _connectionCancellation.CancelAsync();
     await ReadTask;
+    await _orderedWriter.CloseAsync();
 
     if ( _writer is IClientStreamWriter<Message> clientWriter ) {
       // I.e., outgoing stream (client initiated)

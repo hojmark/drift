@@ -86,6 +86,88 @@ internal sealed class MessageStreamConcurrencyTests {
     }
   }
 
+  [Test]
+  public async Task FinalResponseIsDeliveredAfterInFlightProgressWrite() {
+    var pair = InMemoryDuplexStreamPair.Create<Message, Message>( TestServerCallContext.Create() );
+    var writer = new BlockingWriter();
+    await using var stream = CreateStream( pair.Server.RequestStream, writer, [] );
+    var converter = new MessageEnvelopeConverter();
+    var requestId = RequestId.New();
+
+    stream.SendFireAndForget( converter, new TestMessage { Payload = "progress" }, requestId );
+    await writer.FirstWriteStarted.Task.WaitAsync( TimeSpan.FromSeconds( 5 ) );
+    var final = stream.SendAsync( converter, new TestMessage { Payload = "final" }, requestId );
+
+    writer.ReleaseFirstWrite.TrySetResult();
+    await final.WaitAsync( TimeSpan.FromSeconds( 5 ) );
+    Assert.That(
+      writer.Messages.Select( message => converter.FromResponseEnvelope<TestMessage>( message ).Payload ),
+      Is.EqualTo( ["progress", "final"] )
+    );
+  }
+
+  [Test]
+  public async Task QueuedWritesAreDeliveredInSubmissionOrder() {
+    var pair = InMemoryDuplexStreamPair.Create<Message, Message>( TestServerCallContext.Create() );
+    var writer = new BlockingWriter();
+    await using var stream = CreateStream( pair.Server.RequestStream, writer, [] );
+    var first = stream.SendAsync( new Message { MessageType = "0" } );
+    await writer.FirstWriteStarted.Task.WaitAsync( TimeSpan.FromSeconds( 5 ) );
+    var queued = Enumerable.Range( 1, 10 )
+      .Select( number => stream.SendAsync( new Message { MessageType = number.ToString() } ) )
+      .ToArray();
+
+    writer.ReleaseFirstWrite.TrySetResult();
+    await Task.WhenAll( queued.Append( first ) ).WaitAsync( TimeSpan.FromSeconds( 5 ) );
+    Assert.That(
+      writer.Messages.Select( message => message.MessageType ),
+      Is.EqualTo( Enumerable.Range( 0, 11 ).Select( number => number.ToString() ) )
+    );
+  }
+
+  [Test]
+  public async Task QueuedWriteContinuesAfterEarlierWriteFails() {
+    var pair = InMemoryDuplexStreamPair.Create<Message, Message>( TestServerCallContext.Create() );
+    var writer = new BlockingWriter( failFirst: true );
+    await using var stream = CreateStream( pair.Server.RequestStream, writer, [] );
+    var first = stream.SendAsync( new Message { MessageType = "first" } );
+    await writer.FirstWriteStarted.Task.WaitAsync( TimeSpan.FromSeconds( 5 ) );
+    var second = stream.SendAsync( new Message { MessageType = "second" } );
+
+    writer.ReleaseFirstWrite.TrySetResult();
+    Assert.ThrowsAsync<IOException>( async () => await first );
+    await second.WaitAsync( TimeSpan.FromSeconds( 5 ) );
+    Assert.That( writer.Messages.Select( message => message.MessageType ), Is.EqualTo( new[] { "second" } ) );
+  }
+
+  [Test]
+  public async Task DisposalWaitsForInFlightWriteAndCancelsQueuedWrites() {
+    var pair = InMemoryDuplexStreamPair.Create<Message, Message>( TestServerCallContext.Create() );
+    var writer = new BlockingWriter();
+    var stream = CreateStream( pair.Server.RequestStream, writer, [] );
+    var disposeStream = new Lazy<Task>( () => stream.DisposeAsync().AsTask() );
+
+    try {
+      var first = stream.SendAsync( new Message { MessageType = "first" } );
+      await writer.FirstWriteStarted.Task.WaitAsync( TimeSpan.FromSeconds( 5 ) );
+      var second = stream.SendAsync( new Message { MessageType = "second" } );
+      var disposal = disposeStream.Value;
+      await stream.ReadTask.WaitAsync( TimeSpan.FromSeconds( 5 ) );
+
+      Assert.That( disposal.IsCompleted, Is.False );
+      writer.ReleaseFirstWrite.TrySetResult();
+      await first.WaitAsync( TimeSpan.FromSeconds( 5 ) );
+      Assert.CatchAsync<OperationCanceledException>( async () => await second.WaitAsync( TimeSpan.FromSeconds( 5 ) ) );
+      await disposal.WaitAsync( TimeSpan.FromSeconds( 5 ) );
+      Assert.That( writer.Messages.Select( message => message.MessageType ), Is.EqualTo( new[] { "first" } ) );
+      Assert.ThrowsAsync<ObjectDisposedException>( async () => await stream.SendAsync( new Message() ) );
+    }
+    finally {
+      writer.ReleaseFirstWrite.TrySetResult();
+      await disposeStream.Value.WaitAsync( TimeSpan.FromSeconds( 5 ) );
+    }
+  }
+
   private static MessageStream CreateStream(
     IAsyncStreamReader<Message> reader,
     IAsyncStreamWriter<Message> writer,
@@ -111,8 +193,9 @@ internal sealed class MessageStreamConcurrencyTests {
     ) => handle( stream, cancellationToken );
   }
 
-  private sealed class BlockingWriter : IAsyncStreamWriter<Message> {
+  private sealed class BlockingWriter( bool failFirst = false ) : IAsyncStreamWriter<Message> {
     private int _writing;
+    private int _attempts;
 
     public TaskCompletionSource FirstWriteStarted {
       get;
@@ -139,9 +222,13 @@ internal sealed class MessageStreamConcurrencyTests {
       }
 
       try {
-        if ( Messages.Count == 0 ) {
+        var firstAttempt = Interlocked.Increment( ref _attempts ) == 1;
+        if ( firstAttempt ) {
           FirstWriteStarted.TrySetResult();
           await ReleaseFirstWrite.Task;
+          if ( failFirst ) {
+            throw new IOException( "Write failed." );
+          }
         }
 
         Messages.Add( message );

@@ -87,10 +87,10 @@ internal class InitCommandHandler(
       return ExitCodes.GeneralError;
     }
 
-    var success = await Initialize( initOptions, cancellationToken );
+    var exitCode = await Initialize( initOptions, cancellationToken );
 
-    if ( !success ) {
-      return ExitCodes.GeneralError;
+    if ( exitCode != ExitCodes.Success ) {
+      return exitCode;
     }
 
     if ( isInteractive ) {
@@ -170,13 +170,13 @@ internal class InitCommandHandler(
 
   private static string GetEnvPath( string name ) => Path.GetFullPath( $"{name}.env.yaml" );
 
-  private async Task<bool> Initialize( InitOptions options, CancellationToken cancellationToken ) {
+  private async Task<int> Initialize( InitOptions options, CancellationToken cancellationToken ) {
     try {
       var specPath = GetSpecPath( options.Name );
       // var envPath = GetEnvPath( options.Name );
 
       if ( !ValidateSpecOverwrite( specPath, options.Overwrite ) ) {
-        return false;
+        return ExitCodes.GeneralError;
       }
 
       var scanOptions = new NetworkScanOptions {
@@ -187,6 +187,10 @@ internal class InitCommandHandler(
 
       if ( options.Discover ) {
         var result = await PerformScanAsync( scanOptions, cancellationToken );
+        var scanExitCode = CheckDiscoveryResult( result, cancellationToken );
+        if ( scanExitCode != ExitCodes.Success ) {
+          return scanExitCode;
+        }
 
         output.Log.LogInformation( "Scan completed" );
         output.Log.LogDebug(
@@ -195,6 +199,7 @@ internal class InitCommandHandler(
         );
         output.Log.LogInformation( "Writing spec: {SpecPath}", specPath );
 
+        cancellationToken.ThrowIfCancellationRequested();
         SpecFactory.CreateFromScan( result, specPath );
       }
       else {
@@ -203,12 +208,16 @@ internal class InitCommandHandler(
         output.Log.LogDebug( "No discovery, writing template spec" );
         output.Log.LogInformation( "Writing spec: {SpecPath}", specPath );
 
+        cancellationToken.ThrowIfCancellationRequested();
         SpecFactory.CreateFromTemplate( specPath );
       }
 
       LogSpecCreated( specPath );
 
-      return true;
+      return ExitCodes.Success;
+    }
+    catch ( OperationCanceledException ) when ( cancellationToken.IsCancellationRequested ) {
+      return ReportCancellation();
     }
     // TODO create generic catch for all commands
 #pragma warning disable S2139
@@ -219,6 +228,35 @@ internal class InitCommandHandler(
       throw;
     }
 #pragma warning restore S2139
+  }
+
+  private int CheckDiscoveryResult( NetworkScanResult result, CancellationToken cancellationToken ) {
+    if ( cancellationToken.IsCancellationRequested || result.Status == ScanResultStatus.Canceled ||
+         result.Subnets.Any( subnet => subnet.Status == ScanResultStatus.Canceled ) ) {
+      return ReportCancellation();
+    }
+
+    var failedSubnets = result.Subnets.Where( subnet => subnet.Status != ScanResultStatus.Success ).ToList();
+    if ( result.Status == ScanResultStatus.Success && failedSubnets.Count == 0 ) {
+      return ExitCodes.Success;
+    }
+
+    output.Normal.WriteLineError( "Discovery scan failed; spec was not written." );
+    output.Log.LogError( "Discovery scan failed; spec was not written" );
+
+    foreach ( var subnet in failedSubnets ) {
+      var message = subnet.ErrorMessage ?? $"Scan ended with status {subnet.Status}.";
+      output.Normal.WriteLineError( $"  {subnet.CidrBlock}: {message}" );
+      output.Log.LogError( "Subnet scan failed for {Cidr}: {ErrorMessage}", subnet.CidrBlock, message );
+    }
+
+    return ExitCodes.GeneralError;
+  }
+
+  private int ReportCancellation() {
+    output.Normal.WriteLineWarning( "Initialization canceled; spec was not written." );
+    output.Log.LogWarning( "Initialization canceled; spec was not written" );
+    return ExitCodes.Canceled;
   }
 
   private async Task<NetworkScanResult> PerformScanAsync(

@@ -7,6 +7,7 @@ using Drift.Scanning.Scanners;
 using Drift.Scanning.Tests.Utils;
 using Drift.TestUtilities.IO;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Drift.Scanning.Tests;
 
@@ -48,7 +49,11 @@ internal sealed class ScanOrchestratorTests {
 
     // Assert
     Assert.That( result, Is.Not.Null );
-    Assert.That( result.Status, Is.EqualTo( ScanResultStatus.Success ) );
+    // The scanner currently considers /31 and /32 subnets to have no usable addresses.
+    var expectedStatus = subnets.Any( cidr => cidr.PrefixLength >= 31 )
+      ? ScanResultStatus.Error
+      : ScanResultStatus.Success;
+    Assert.That( result.Status, Is.EqualTo( expectedStatus ) );
     await Verify( logger.ToString() )
       .ScrubLinesWithReplace( line =>
         Regex.Replace(
@@ -61,5 +66,86 @@ internal sealed class ScanOrchestratorTests {
           "in <elapsed>"
         )
       );
+  }
+
+  [TestCase( ScanResultStatus.Success, ScanResultStatus.Success )]
+  [TestCase( ScanResultStatus.Error, ScanResultStatus.Error )]
+  [TestCase( ScanResultStatus.Canceled, ScanResultStatus.Canceled )]
+  [TestCase( ScanResultStatus.InProgress, ScanResultStatus.Error )]
+  public async Task ScanAsync_AggregatesSubnetStatus( ScanResultStatus subnetStatus, ScanResultStatus expectedStatus ) {
+    var scanner = new ResultSubnetScanner( subnetStatus );
+    var orchestrator = new ScanOrchestrator( new PredefinedSubnetScannerFactory( scanner ) );
+
+    var result = await orchestrator.ScanAsync(
+      new NetworkScanOptions { Cidrs = [new CidrBlock( "192.168.0.0/24" )] },
+      NullLogger.Instance,
+      CancellationToken.None
+    );
+
+    Assert.That( result.Status, Is.EqualTo( expectedStatus ) );
+  }
+
+  [Test]
+  public async Task ScanAsync_CancellationTakesPrecedenceEvenWhenScannerReturnsSuccess() {
+    using var cancellation = new CancellationTokenSource();
+    await cancellation.CancelAsync();
+    var orchestrator = new ScanOrchestrator(
+      new PredefinedSubnetScannerFactory( new ResultSubnetScanner( ScanResultStatus.Success ) )
+    );
+
+    var result = await orchestrator.ScanAsync(
+      new NetworkScanOptions { Cidrs = [new CidrBlock( "192.168.0.0/24" )] },
+      NullLogger.Instance,
+      cancellation.Token
+    );
+
+    Assert.That( result.Status, Is.EqualTo( ScanResultStatus.Canceled ) );
+  }
+
+  [Test]
+  public async Task ScanAsync_PingExceptionReportsErrorAndOnlyCompletedAttempts() {
+    PingSubnetScannerBase scanner = RuntimeInformation.IsOSPlatform( OSPlatform.Linux )
+      ? new LinuxPingSubnetScanner( new FaultingPingTool() )
+      : RuntimeInformation.IsOSPlatform( OSPlatform.Windows )
+        ? new WindowsPingSubnetScanner( new FaultingPingTool() )
+        : throw new PlatformNotSupportedException();
+    var orchestrator = new ScanOrchestrator( new PredefinedSubnetScannerFactory( scanner ) );
+
+    var result = await orchestrator.ScanAsync(
+      new NetworkScanOptions { Cidrs = [new CidrBlock( "192.168.10.0/30" )], PingsPerSecond = 100 },
+      NullLogger.Instance,
+      CancellationToken.None
+    );
+
+    using ( Assert.EnterMultipleScope() ) {
+      Assert.That( result.Status, Is.EqualTo( ScanResultStatus.Error ) );
+      Assert.That( result.Subnets.Single().Status, Is.EqualTo( ScanResultStatus.Error ) );
+      Assert.That( result.Subnets.Single().ErrorMessage, Does.Contain( "Errors occurred" ) );
+      Assert.That( result.Subnets.Single().DiscoveryAttempts, Has.Count.EqualTo( 1 ) );
+    }
+  }
+
+  private sealed class FaultingPingTool : IPingTool {
+    public Task<PingResult> PingAsync( IPAddress ip, ILogger logger, CancellationToken cancellationToken = default ) {
+      return ip.ToString() == "192.168.10.1"
+        ? Task.FromException<PingResult>( new IOException( "Test ping failure" ) )
+        : Task.FromResult( new PingResult( false ) );
+    }
+  }
+
+  private sealed class ResultSubnetScanner( ScanResultStatus status ) : ISubnetScanner {
+    public event EventHandler<SubnetScanResult>? ResultUpdated;
+
+    public Task<SubnetScanResult> ScanAsync(
+      SubnetScanOptions options,
+      ILogger logger,
+      CancellationToken cancellationToken = default
+    ) {
+      var result = new SubnetScanResult {
+        CidrBlock = options.Cidr, Metadata = new Metadata { StartedAt = DateTime.UtcNow }, Status = status
+      };
+      ResultUpdated?.Invoke( this, result );
+      return Task.FromResult( result );
+    }
   }
 }

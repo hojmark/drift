@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
-using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Threading.RateLimiting;
@@ -34,13 +33,15 @@ internal abstract class PingSubnetScannerBase : ISubnetScanner {
 
     var total = ipRange.Count;
     var completed = 0u;
+    var errors = 0;
     var startedAt = DateTime.Now;
 
     if ( total == 0 ) {
       logger.LogWarning( "Skipping ping scan for CIDR block {Cidr} as it has no usable IP addresses", cidr );
       return new SubnetScanResult {
         Metadata = new Metadata { StartedAt = startedAt, EndedAt = startedAt },
-        Status = ScanResultStatus.Canceled,
+        Status = ScanResultStatus.Error,
+        ErrorMessage = "The subnet has no usable IP addresses to scan.",
         CidrBlock = cidr
       };
     }
@@ -80,8 +81,7 @@ internal abstract class PingSubnetScannerBase : ISubnetScanner {
           Status = ScanResultStatus.InProgress,
           DiscoveredDevices = ToDiscoveredDevices( pingReplies, ArpTables().Cached ),
           DiscoveryAttempts = ToDiscoveryAttempts( ipRange, completed ),
-          // Intermediate result should never report 100%, so cap at 99%
-          Progress = new((byte) Math.Min( 99, Math.Ceiling( ( (double) completed / total ) * 100 ) )),
+          Progress = GetIncompleteProgress( completed, total ),
           CidrBlock = cidr
         };
 
@@ -91,6 +91,7 @@ internal abstract class PingSubnetScannerBase : ISubnetScanner {
         // Graceful shutdown via cancellation
       }
       catch ( Exception e ) {
+        Interlocked.Increment( ref errors );
         logger.LogError( e, "Error while pinging {Ip}", ip );
       }
     } ).ToList();
@@ -102,17 +103,17 @@ internal abstract class PingSubnetScannerBase : ISubnetScanner {
     var arpTable = ArpTables().Fresh;
 
     var endedAt = DateTime.Now;
-
-    if ( !cancellationToken.IsCancellationRequested ) {
-      Debug.Assert( completed == ipRange.Count, "Not all IPs were pinged" );
-    }
+    var status = GetStatus( errors, cancellationToken );
 
     var result = new SubnetScanResult {
       Metadata = new Metadata { StartedAt = startedAt, EndedAt = endedAt },
-      Status = cancellationToken.IsCancellationRequested ? ScanResultStatus.Canceled : ScanResultStatus.Success,
+      Status = status,
+      ErrorMessage = errors > 0 ? $"Errors occurred while scanning {errors} address(es)." : null,
       DiscoveredDevices = ToDiscoveredDevices( pingReplies, arpTable ),
-      DiscoveryAttempts = ToDiscoveryAttempts( ipRange, (uint) ipRange.Count ),
-      Progress = Percentage.Hundred,
+      DiscoveryAttempts = pingReplies.Select( reply => new IpV4Address( reply.Ip ) ).ToImmutableHashSet(),
+      Progress = status == ScanResultStatus.Canceled
+        ? GetIncompleteProgress( completed, total )
+        : Percentage.Hundred,
       CidrBlock = cidr
     };
 
@@ -121,6 +122,20 @@ internal abstract class PingSubnetScannerBase : ISubnetScanner {
     logger?.LogDebug( "Finished ping scan for CIDR block {Cidr}", cidr );
 
     return result;
+  }
+
+  private static ScanResultStatus GetStatus( int errors, CancellationToken cancellationToken ) {
+    if ( cancellationToken.IsCancellationRequested ) {
+      return ScanResultStatus.Canceled;
+    }
+
+    return errors > 0 ? ScanResultStatus.Error : ScanResultStatus.Success;
+  }
+
+  private static Percentage GetIncompleteProgress( uint completed, int total ) {
+    // Intermediate and canceled results should never report 100%.
+    var percentage = Math.Ceiling( (double) completed / total * 100 );
+    return new Percentage( (byte) Math.Min( 99, percentage ) );
   }
 
   protected abstract Task<bool> PingAsync( IPAddress ip, ILogger logger, CancellationToken cancellationToken );

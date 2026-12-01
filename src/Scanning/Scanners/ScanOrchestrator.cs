@@ -39,17 +39,19 @@ internal sealed class ScanOrchestrator( ISubnetScannerFactory subnetScannerFacto
       subnetScanTasks.Add( task );
     }
 
-    await Task.WhenAll( subnetScanTasks );
+    var subnetResults = await Task.WhenAll( subnetScanTasks );
 
     var finishedAt = DateTime.Now;
     var elapsed =
       finishedAt - startedAt; // TODO .Humanize( 2, CultureInfo.InvariantCulture, minUnit: TimeUnit.Second )
 
+    var status = GetStatus( subnetResults, cancellationToken );
+
     var result = new NetworkScanResult {
       Metadata = new Metadata { StartedAt = startedAt, EndedAt = finishedAt },
-      Status = ScanResultStatus.Success,
-      Progress = Percentage.Hundred,
-      Subnets = subnetScanTasks.Select( t => t.Result ).ToList()
+      Status = status,
+      Progress = GetProgress( subnetResults, status ),
+      Subnets = subnetResults
     };
 
     ResultUpdated?.Invoke( this, result );
@@ -61,6 +63,31 @@ internal sealed class ScanOrchestrator( ISubnetScannerFactory subnetScannerFacto
     );
 
     return result;
+  }
+
+  private static ScanResultStatus GetStatus( SubnetScanResult[] subnetResults, CancellationToken cancellationToken ) {
+    if ( cancellationToken.IsCancellationRequested ||
+         subnetResults.Any( subnet => subnet.Status == ScanResultStatus.Canceled ) ) {
+      return ScanResultStatus.Canceled;
+    }
+
+    if ( subnetResults.Any( subnet => subnet.Status != ScanResultStatus.Success ) ) {
+      return ScanResultStatus.Error;
+    }
+
+    return ScanResultStatus.Success;
+  }
+
+  private static Percentage GetProgress( SubnetScanResult[] subnetResults, ScanResultStatus status ) {
+    if ( status == ScanResultStatus.Success ) {
+      return Percentage.Hundred;
+    }
+
+    if ( subnetResults.Length == 0 ) {
+      return Percentage.Zero;
+    }
+
+    return new Percentage( (byte) subnetResults.Average( subnet => subnet.Progress.Value ) );
   }
 
   private static async Task<SubnetScanResult> RunScanAsync(

@@ -78,6 +78,7 @@ Agents (remote Drift instances) report discovered state back to the coordinator 
 
 ### Key conventions
 
+- **Clear responsibility boundaries**: Before adding substantial state or behavior to an existing class, consider whether it belongs in a focused helper with its own invariants. Keep orchestration separate from concerns such as state storage, retention, and concurrency; encapsulate related data and synchronization together. Review the resulting design for these boundaries before finishing, while avoiding unnecessary abstractions for simple code.
 - **Central package management**: all NuGet versions in `Directory.Packages.props`; do not add `Version=` attributes to `<PackageReference>` in individual project files.
 - **Shared project defaults**: `Directory.Build.props` applies nullable refs, implicit usings, and logging config to all projects.
 - **InternalsVisibleTo**: test projects access internal members for white-box testing; this is intentional.

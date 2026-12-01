@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 namespace Drift.Networking.Core;
 
 public sealed class MessageStream : IMessageStream {
-  // Being static is not ideal for testing with multiple Drift instances in the same process
+  // Being static is not ideal for testing with multiple Drift instances in the same test process
   private static int _instanceCounter;
   private readonly IAsyncStreamReader<Message> _reader;
   private readonly IAsyncStreamWriter<Message> _writer;
@@ -93,24 +93,24 @@ public sealed class MessageStream : IMessageStream {
 
   private async Task ReadLoopAsync() {
     _logger.LogDebug( "Read loop starting (waiting)..." );
+    var activeDispatches = new List<Task>();
 
     try {
       await foreach ( var message in _reader.ReadAllAsync( _connectionCancellation.Token ) ) {
-        try {
-          // TODO ensure this is printed in the output
-          using var scope = _logger.BeginScope(
-            new Dictionary<string, object?> {
-              [nameof(Message.MessageType)] = message.MessageType,
-              [nameof(Message.RequestId)] = message.RequestId,
-              [nameof(Message.ReplyTo)] = message.ReplyTo
-            }
-          );
-          _logger.LogDebug( "Received {MessageType} message. Dispatching to handler...", message.MessageType );
-          await _dispatcher.DispatchAsync( message, this, _connectionCancellation.Token );
-          _logger.LogDebug( "Dispatch completed. Waiting for next message..." );
+        // Process responses inline to preserve arrival order.
+        // TODO: Process responses independently of the read loop while preserving order.
+        if ( !string.IsNullOrEmpty( message.ReplyTo ) ) {
+          await DispatchAsync( message );
         }
-        catch ( Exception ex ) {
-          _logger.LogError( ex, "Message dispatch failed" );
+        // Process requests concurrently so long-running handlers don't delay reads.
+        else {
+          activeDispatches.RemoveAll( task => task.IsCompleted );
+          activeDispatches.Add( Task.Run(
+              () => DispatchAsync( message ),
+              // _scheduling_ of the dispatch is not cancellable. The dispatch itself is.
+              CancellationToken.None
+            )
+          );
         }
       }
 
@@ -143,6 +143,36 @@ public sealed class MessageStream : IMessageStream {
     catch ( Exception ex ) {
       _logger.LogError( ex, "Read loop failed" );
     }
+    finally {
+      // Handlers use connection-scoped services and must finish before the connection is disposed.
+      await _connectionCancellation.CancelAsync();
+      await Task.WhenAll( activeDispatches );
+    }
+  }
+
+  private async Task DispatchAsync( Message message ) {
+    try {
+      // TODO ensure this is printed in the output
+      using var scope = _logger.BeginScope(
+        new Dictionary<string, object?> {
+          [nameof(Message.MessageType)] = message.MessageType,
+          [nameof(Message.RequestId)] = message.RequestId,
+          [nameof(Message.ReplyTo)] = message.ReplyTo
+        }
+      );
+      _logger.LogDebug( "Received {MessageType} message. Dispatching to handler...", message.MessageType );
+      await _dispatcher.DispatchAsync( message, this, _connectionCancellation.Token );
+      _logger.LogDebug( "Dispatch completed" );
+    }
+    catch ( OperationCanceledException ) when ( _connectionCancellation.IsCancellationRequested ) {
+      // Cancellation is expected when the stream closes.
+#pragma warning disable S6667
+      _logger.LogDebug( "Message dispatch cancelled" );
+#pragma warning restore S6667
+    }
+    catch ( Exception ex ) {
+      _logger.LogError( ex, "Message dispatch failed" );
+    }
   }
 
   private static bool IsExpectedDisconnect( IOException exception ) {
@@ -156,6 +186,7 @@ public sealed class MessageStream : IMessageStream {
 
     _logger.LogTrace( "Disposing {MessageStream}", this );
     await _connectionCancellation.CancelAsync();
+    await ReadTask;
 
     if ( _writer is IClientStreamWriter<Message> clientWriter ) {
       // I.e., outgoing stream (client initiated)
@@ -163,7 +194,6 @@ public sealed class MessageStream : IMessageStream {
       await clientWriter.CompleteAsync();
     }
 
-    await ReadTask;
     _connectionCancellation.Dispose();
   }
 

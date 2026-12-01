@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using Drift.Diff.Domain;
 using Drift.Domain;
@@ -13,6 +14,19 @@ using JsonConverter = Drift.Serialization.JsonConverter;
 namespace Drift.Diff.Tests;
 
 internal sealed class DiffTests {
+  [Test]
+  public void Compare_ImmutableArrays_ComparesElements() {
+    var diffs = ObjectDiffEngine.Compare(
+      ImmutableArray.Create( 1, 2 ), ImmutableArray.Create( 1, 3 ), "values"
+    );
+
+    using ( Assert.EnterMultipleScope() ) {
+      Assert.That( diffs, Has.Count.EqualTo( 1 ) );
+      Assert.That( diffs[0].PropertyPath, Is.EqualTo( "values[1]" ) );
+      Assert.That( diffs[0].DiffType, Is.EqualTo( DiffType.Changed ) );
+    }
+  }
+
   private static readonly NetworkScanResult ScanResult1 = new() {
     Metadata = new Metadata {
       StartedAt = DateTime.Parse( "2025-04-24T12:20:08.4219405+02:00", CultureInfo.InvariantCulture ).ToUniversalTime(),

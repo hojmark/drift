@@ -1,6 +1,4 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
-using System.Threading.Channels;
 using Drift.Coordinator.Services.Agents;
 using Drift.Coordinator.Services.Models;
 using Drift.Coordinator.Services.Spec;
@@ -24,7 +22,7 @@ public sealed class ScanService(
   CoordinatorSpec coordinatorSpec,
   ILogger logger
 ) {
-  private readonly ConcurrentDictionary<Guid, ScanState> _scans = new();
+  private readonly ScanCollection _scans = new();
   private int _scanCounter;
 
   public bool Exists( Guid id ) => _scans.ContainsKey( id );
@@ -32,7 +30,7 @@ public sealed class ScanService(
   public ScanStartResult Start( StartScanCommand command ) {
     var id = Guid.NewGuid();
     var scan = new ScanState( id, Interlocked.Increment( ref _scanCounter ) );
-    _scans[id] = scan;
+    _scans.Add( scan );
     logger.LogInformation(
       "Scan #{ScanNo} ({ScanId}) queued with {PingsPerSecond} pings per second",
       scan.No,
@@ -50,11 +48,11 @@ public sealed class ScanService(
   }
 
   public NetworkScanResult GetResult( Guid id ) {
-    if ( !_scans.TryGetValue( id, out var scan ) || scan.Result == null ) {
+    if ( !_scans.TryGetValue( id, out var scan ) || scan.Result is not { } result ) {
       throw new KeyNotFoundException( $"Completed result for scan '{id}' was not found." );
     }
 
-    return scan.Result;
+    return result;
   }
 
   public JsonElement GetResultJson( Guid id ) {
@@ -69,23 +67,15 @@ public sealed class ScanService(
       throw new KeyNotFoundException( $"Scan '{id}' was not found." );
     }
 
-    var initialEvent = scan.ToEvent();
-    yield return initialEvent;
-
-    await foreach ( var scanEvent in scan.Events.Reader.ReadAllAsync( cancellationToken ) ) {
-      if ( scanEvent.EventId <= initialEvent.EventId ) {
-        continue;
-      }
-
+    await foreach ( var scanEvent in scan.Watch( cancellationToken ) ) {
       yield return scanEvent;
     }
   }
 
   private async Task RunAsync( ScanState scan, StartScanCommand command, CancellationToken cancellationToken ) {
-    await using var scope = scopeFactory.CreateAsyncScope();
-    var scanOrchestrator = scope.ServiceProvider.GetRequiredService<IScanOrchestrator>();
-
     try {
+      await using var scope = scopeFactory.CreateAsyncScope();
+      var scanOrchestrator = scope.ServiceProvider.GetRequiredService<IScanOrchestrator>();
       scan.Update( ScanStatus.Running, 0 );
       var requestedCidrs = command.Cidrs?.ToList() ?? coordinatorSpec.View.Network.Subnets
         .Where( subnet => subnet.Enabled != false )
@@ -215,13 +205,14 @@ public sealed class ScanService(
       );
     }
     catch ( OperationCanceledException ) when ( cancellationToken.IsCancellationRequested ) {
-      scan.Update( ScanStatus.Cancelled, 0 );
-      scan.Events.Writer.TryComplete();
+      scan.Finish( ScanStatus.Cancelled );
     }
     catch ( Exception exception ) {
       logger.LogError( exception, "Scan #{ScanNo} failed", scan.No );
-      scan.Update( ScanStatus.Failed, 0 );
-      scan.Events.Writer.TryComplete();
+      scan.Finish( ScanStatus.Failed );
+    }
+    finally {
+      _scans.MarkCompleted( scan );
     }
   }
 
@@ -288,72 +279,5 @@ public sealed class ScanService(
       RpcException rpcException => rpcException.Status.Detail,
       _ => rootCause.Message
     };
-  }
-
-  private sealed class ScanState( Guid id, int no ) {
-    private readonly Lock _lock = new();
-    private ScanStatus _status = ScanStatus.Queued;
-    private byte _progress;
-    private long _eventId;
-    private NetworkScanResult? _result;
-
-    public int No => no;
-    public NetworkScanResult? Result => _result;
-    public long EventId => Interlocked.Read( ref _eventId );
-
-    public Channel<ScanEventData> Events {
-      get;
-    } = Channel.CreateUnbounded<ScanEventData>();
-
-    public ScanStatusResult ToResponse() {
-      lock ( _lock ) {
-        return new(id, _status, _progress);
-      }
-    }
-
-    public ScanEventData ToEvent() {
-      lock ( _lock ) {
-        JsonElement? result = _result is null
-          ? null
-          : JsonSerializer.SerializeToElement( _result, ScanJsonSerializerContext.Default.NetworkScanResult );
-        return new(EventId, id, _status, _progress, result);
-      }
-    }
-
-    public void Update( ScanStatus status, byte progress, NetworkScanResult? partialResult = null ) {
-      lock ( _lock ) {
-        _status = status;
-        _progress = progress;
-        var scanEvent = new ScanEventData(
-          ++_eventId,
-          id,
-          status,
-          progress,
-#pragma warning disable SA1118
-          partialResult is null
-            ? null
-            : JsonSerializer.SerializeToElement( partialResult, ScanJsonSerializerContext.Default.NetworkScanResult )
-#pragma warning restore SA1118
-        );
-        Events.Writer.TryWrite( scanEvent );
-      }
-    }
-
-    public void Complete( NetworkScanResult result ) {
-      lock ( _lock ) {
-        _result = result;
-        _status = ScanStatus.Completed;
-        _progress = result.Progress.Value;
-        var scanEvent = new ScanEventData(
-          ++_eventId,
-          id,
-          _status,
-          _progress,
-          JsonSerializer.SerializeToElement( result, ScanJsonSerializerContext.Default.NetworkScanResult )
-        );
-        Events.Writer.TryWrite( scanEvent );
-        Events.Writer.TryComplete();
-      }
-    }
   }
 }

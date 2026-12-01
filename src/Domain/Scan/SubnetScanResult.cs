@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 using Drift.Domain.Device.Addresses;
 using Drift.Domain.Device.Discovered;
 
@@ -10,12 +11,19 @@ public class SubnetScanResult : ScanResultBase {
     init;
   }
 
-  public IReadOnlyCollection<DiscoveredDevice> DiscoveredDevices {
+  // TODO full subtree should be immutable!
+  public ImmutableArray<DiscoveredDevice> DiscoveredDevices {
     get;
     init;
   } = [];
 
-  public IReadOnlySet<IpV4Address> DiscoveryAttempts {
+  [JsonIgnore( Condition = JsonIgnoreCondition.WhenWritingNull )]
+  public string? ErrorMessage {
+    get;
+    init;
+  }
+
+  public ImmutableHashSet<IpV4Address> DiscoveryAttempts {
     get;
     init;
   } = ImmutableHashSet<IpV4Address>.Empty;

@@ -15,6 +15,7 @@ using Drift.Spec.Schema;
 using Drift.Spec.Validation;
 using Drift.TestUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NetworkInterface = Drift.Scanning.Subnets.Interface.NetworkInterface;
 
 namespace Drift.Cli.Tests.Commands;
@@ -78,7 +79,7 @@ internal sealed class InitCommandTests {
   [Test]
   public async Task MissingNameOption() {
     // Arrange / Act
-    var (exitCode, output, error) = await DriftTestCli.InvokeFromTestAsync( "init --overwrite" );
+    var (exitCode, output, error) = await DriftTestCli.InvokeAsync( "init --overwrite" );
 
     // Assert
     using ( Assert.EnterMultipleScope() ) {
@@ -95,7 +96,7 @@ internal sealed class InitCommandTests {
 
     try {
       // Act
-      var (exitCode, _, _) = await DriftTestCli.InvokeFromTestAsync(
+      var (exitCode, _, _) = await DriftTestCli.InvokeAsync(
         "init",
         cancellationToken: cancellationTokenSource.Token
       );
@@ -119,14 +120,14 @@ internal sealed class InitCommandTests {
   ) {
     // Arrange
     var serviceConfig = ( IServiceCollection services ) => {
-      services.AddScoped<INetworkScanner>( _ => new PredefinedResultNetworkScanner( ScanResult ) );
+      services.AddScoped<IScanOrchestrator>( _ => new PredefinedScanOrchestrator( ScanResult ) );
       services.AddScoped<IInterfaceSubnetProvider>( sp =>
         new PredefinedInterfaceSubnetProvider( Interfaces, sp.GetRequiredService<IOutputManager>().GetLogger() )
       );
     };
 
     // Act
-    var (exitCode, output, error) = await DriftTestCli.InvokeFromTestAsync(
+    var (exitCode, output, error) = await DriftTestCli.InvokeAsync(
       $"init {SpecNameWithDiscovery} --discover {outputFormat} {verbose}",
       serviceConfig
     );
@@ -134,9 +135,12 @@ internal sealed class InitCommandTests {
     // Assert
     using ( Assert.EnterMultipleScope() ) {
       Assert.That( exitCode, Is.EqualTo( ExitCodes.Success ) );
-      var verifyOutputTask = Verify( output.ToString() + error );
+      var verifyOutputTask = Verify( output.ToString() + error )
+        .ScrubDataDirectory()
+        .ScrubGuid();
       if ( outputFormat == "-o log" ) {
-        await verifyOutputTask.ScrubLogOutputTime();
+        await verifyOutputTask
+          .ScrubLogOutputTime();
       }
       else {
         await verifyOutputTask;
@@ -151,11 +155,11 @@ internal sealed class InitCommandTests {
   public async Task GenerateSpecWithoutDiscoverySuccess() {
     // Arrange
     var serviceConfig = ( IServiceCollection services ) => {
-      services.AddScoped<INetworkScanner>( _ => new PredefinedResultNetworkScanner( ScanResult ) );
+      services.AddScoped<IScanOrchestrator>( _ => new PredefinedScanOrchestrator( ScanResult ) );
     };
 
     // Act
-    var (exitCode, output, error) = await DriftTestCli.InvokeFromTestAsync(
+    var (exitCode, output, error) = await DriftTestCli.InvokeAsync(
       $"init {SpecNameWithoutDiscovery}",
       serviceConfig
     );
@@ -166,6 +170,56 @@ internal sealed class InitCommandTests {
       await Verify( output.ToString() + error );
       await Verify( await File.ReadAllTextAsync( $"{SpecNameWithoutDiscovery}.spec.yaml" ) )
         .UseTextForParameters( "spec" );
+    }
+  }
+
+  [TestCase( DiscoveryOutcome.Error, false, "" )]
+  [TestCase( DiscoveryOutcome.Error, true, "" )]
+  [TestCase( DiscoveryOutcome.Error, true, "-o log" )]
+  [TestCase( DiscoveryOutcome.CanceledResult, false, "" )]
+  [TestCase( DiscoveryOutcome.CanceledResult, true, "" )]
+  [TestCase( DiscoveryOutcome.CanceledToken, false, "" )]
+  [TestCase( DiscoveryOutcome.CanceledToken, true, "" )]
+  [TestCase( DiscoveryOutcome.CanceledException, false, "" )]
+  [TestCase( DiscoveryOutcome.CanceledException, true, "-o log" )]
+  public async Task DiscoveryDoesNotWriteSpecOnFailureOrCancellation(
+    DiscoveryOutcome outcome,
+    bool existingSpec,
+    string outputFormat
+  ) {
+    var specName = $"init-failure-{Guid.NewGuid():N}";
+    var specPath = Path.GetFullPath( $"{specName}.spec.yaml" );
+    const string existingContents = "original spec";
+    using var cancellation = new CancellationTokenSource();
+    if ( existingSpec ) {
+      await File.WriteAllTextAsync( specPath, existingContents );
+    }
+
+    try {
+      var command = await DriftTestCli.InvokeAsync(
+        $"init {specName} --discover --overwrite {outputFormat}",
+        services => {
+          services.AddScoped<IScanOrchestrator>( _ => new FailingDiscoveryOrchestrator( outcome, cancellation ) );
+          services.AddScoped<IInterfaceSubnetProvider>( _ => new PredefinedInterfaceSubnetProvider( Interfaces ) );
+        },
+        cancellationToken: cancellation.Token
+      );
+
+      using ( Assert.EnterMultipleScope() ) {
+        var expectedExitCode = outcome == DiscoveryOutcome.Error ? ExitCodes.GeneralError : ExitCodes.Canceled;
+        Assert.That( command.ExitCode, Is.EqualTo( expectedExitCode ) );
+        Assert.That( File.Exists( specPath ), Is.EqualTo( existingSpec ) );
+        Assert.That( command.Output.ToString() + command.Error, Does.Contain( "spec was not written" ) );
+      }
+
+      if ( existingSpec ) {
+        Assert.That( await File.ReadAllTextAsync( specPath ), Is.EqualTo( existingContents ) );
+      }
+    }
+    finally {
+      if ( File.Exists( specPath ) ) {
+        File.Delete( specPath );
+      }
     }
   }
 
@@ -211,6 +265,53 @@ internal sealed class InitCommandTests {
     if ( File.Exists( fileName ) ) {
       Console.WriteLine( $"Deleting existing file {fileName}" );
       File.Delete( fileName );
+    }
+  }
+
+  internal enum DiscoveryOutcome {
+    Error,
+    CanceledResult,
+    CanceledToken,
+    CanceledException
+  }
+
+  private sealed class FailingDiscoveryOrchestrator( DiscoveryOutcome outcome, CancellationTokenSource cancellation )
+    : IScanOrchestrator {
+    public event EventHandler<NetworkScanResult>? ResultUpdated;
+
+    public async Task<NetworkScanResult> ScanAsync(
+      NetworkScanOptions options,
+      ILogger logger,
+      CancellationToken cancellationToken
+    ) {
+      if ( outcome is DiscoveryOutcome.CanceledToken or DiscoveryOutcome.CanceledException ) {
+        await cancellation.CancelAsync();
+      }
+
+      if ( outcome == DiscoveryOutcome.CanceledException ) {
+        cancellationToken.ThrowIfCancellationRequested();
+      }
+
+      var subnetStatus = outcome switch {
+        DiscoveryOutcome.Error => ScanResultStatus.Error,
+        DiscoveryOutcome.CanceledResult => ScanResultStatus.Canceled,
+        _ => ScanResultStatus.Success
+      };
+      var result = new NetworkScanResult {
+        Metadata = new Metadata { StartedAt = DateTime.UtcNow },
+        // Exercise the guard even if an orchestrator incorrectly reports success.
+        Status = ScanResultStatus.Success,
+        Subnets = [
+          new SubnetScanResult {
+            CidrBlock = new CidrBlock( "192.168.0.0/24" ),
+            Metadata = new Metadata { StartedAt = DateTime.UtcNow },
+            Status = subnetStatus,
+            ErrorMessage = outcome == DiscoveryOutcome.Error ? "Test scan failure" : null
+          }
+        ]
+      };
+      ResultUpdated?.Invoke( this, result );
+      return result;
     }
   }
 }

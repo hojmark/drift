@@ -159,7 +159,7 @@ internal sealed class ScanServiceTests {
 
     var result = service.GetResult( response.ScanId );
     using ( Assert.EnterMultipleScope() ) {
-      Assert.That( orchestrator.ScannedCidrs, Is.EqualTo( new[] { new CidrBlock( "192.168.1.0/24" ) } ) );
+      Assert.That( orchestrator.ScannedCidrs, Is.EqualTo( [new CidrBlock( "192.168.1.0/24" )] ) );
       Assert.That(
         result.Subnets.Single( subnet => subnet.CidrBlock == new CidrBlock( "192.168.10.0/24" ) ).Status,
         Is.EqualTo( ScanResultStatus.Error )

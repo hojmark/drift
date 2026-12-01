@@ -35,7 +35,7 @@ The solution is split into focused projects. The main ones:
 
 | Project | Role |
 | --- | --- |
-| `Cli` | Entry point; commands: `init`, `scan`, `agent start`; AOT-compiled |
+| `Cli` | Entry point; commands: `init`, `lint`, `scan`, `env`, `spec apply`, `enrollment add`, `status`, `agent start`, `server start`. AOT-compiled. |
 | `Cli.Abstractions` | Shared CLI constants: exit codes, env var names/prefixes, file names |
 | `Cli.Settings` | User settings file (`~/.config/drift/settings.json`) |
 | `Domain` | Core value types: `Network`, `Device`, `Inventory`, `CidrBlock`, `Port`, `AgentId` |
@@ -49,8 +49,8 @@ The solution is split into focused projects. The main ones:
 | `Networking.Server` | Hosts the inbound gRPC service for messaging endpoints |
 | `Messaging.Protocol.Agent` | Agent request/response message contracts (e.g. scan, subnets) |
 | `Messaging.Client` | Typed agent client built on top of `Networking.Client`/`Networking.Core` |
-| `Agent.Host` | Hosts an agent's messaging/gRPC endpoint (Kestrel/ASP.NET Core); `AgentOptions` (`agent.json`) |
-| `Coordinator.Host` | Coordinator-side host counterpart to `Agent.Host` (work in progress); `CoordinatorOptions` (`server.json`) |
+| `Agent.Host` | Hosts the agent's messaging/gRPC endpoint and request handlers; `AgentOptions` (`agent.json`) |
+| `Coordinator.Host` | Hosts the coordinator's control API and messaging/gRPC endpoints; `CoordinatorOptions` (`server.json`) |
 | `Hosting` | Shared host plumbing: request logging/exception middleware, configuration source helpers |
 | `Common` | Shared cross-cutting helpers: IO, logging, network utilities, embedded resources |
 | `Common.Schemas` | Shared JSON Schema generation helpers (e.g. lowercase enum naming) |
@@ -73,8 +73,6 @@ Network → Scanning → Domain types (discovered state)
                                           ↓
                               Diff → Drift report → Cli (render)
 ```
-
-Agents (remote Drift instances) report discovered state back to the coordinator over gRPC, extending scan coverage across subnets.
 
 ### Key conventions
 
@@ -100,5 +98,6 @@ Agents (remote Drift instances) report discovered state back to the coordinator 
 - **Declared resource**: a device/subnet defined in the spec
 - **Discovered resource**: a device/subnet found by scanning
 - **Drift**: difference between declared and discovered state
-- **Device ID**: one or more addresses (MAC, IPv4, IPv6, hostname) that uniquely identify a device; spec addresses with `is_id: false` are metadata only
-- **Agent**: a Drift instance in agent mode that reports scan results to peers
+- **Device ID**: identifying addresses in the spec's `addresses` mapping; the optional `info` mapping holds non-identifying metadata. Both support `ipv4`, `mac`, and `hostname`.
+- **Agent**: a Drift instance in agent mode that reports scan results to the coordinator
+- **Coordinator**: a Drift instance in server mode that hosts the control API and coordinates enrolled agents

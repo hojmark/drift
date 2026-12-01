@@ -149,9 +149,8 @@ Example `server.json`:
 
 ### ▸ What can be automatically discovered?
 
-Drift can automatically discover devices (MAC, IPv4, hostname), open ports, and subnets. Due to the massive size of the
-IPv6 address space, full IPv6 scanning isn’t feasible. However, you can still manually define IPv6 addresses for your
-known devices.
+Drift can automatically discover devices (MAC, IPv4, hostname), open ports, and private IPv4 subnets. The current spec
+supports IPv4, MAC, and hostname device addresses, but not IPv6 device addresses. IPv6 discovery is not currently supported.
 
 ### ▸ Is this useful for: _my homelab_?
 

@@ -27,11 +27,13 @@ public record DriftSpec {
     set;
   }
 
+  [Description( "UNSUPPORTED" )]
   public Server? Server {
     get;
     set;
   }
 
+  [Description( "UNSUPPORTED" )]
   public Settings? Settings {
     get;
     set;
@@ -170,6 +172,7 @@ public record Settings {
   /// Gets or sets whether a device discovered on the network but not declared in the spec is
   /// considered a spec violation (adherence to spec), or tolerated.
   /// </summary>
+  [Description( "UNSUPPORTED" )]
   public UnknownDevicePolicy? UnknownDevices {
     get;
     set;
@@ -180,16 +183,19 @@ public record Settings {
   /// <c>policy:</c> block: whether such connections are expected to be reachable or blocked by
   /// default.
   /// </summary>
+  [Description( "UNSUPPORTED" )]
   public UndeclaredConnectionsPolicy? UndeclaredConnections {
     get;
     set;
   }
 
+  [Description( "UNSUPPORTED" )]
   public int? PingThrottling {
     get;
     set;
   }
 
+  [Description( "UNSUPPORTED" )]
   public bool? ScanOnlyDeclaredSubnets {
     get;
     set;
@@ -210,6 +216,7 @@ public record Agent {
     set;
   }
 
+  [Description( "UNSUPPORTED" )]
   public List<Policy>? Policy {
     get;
     set;

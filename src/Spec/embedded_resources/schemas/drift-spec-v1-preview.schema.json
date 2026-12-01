@@ -142,7 +142,8 @@
       "required": [
         "address"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "UNSUPPORTED"
     },
     "settings": {
       "type": [
@@ -155,29 +156,34 @@
             "disallowed",
             "allowed",
             null
-          ]
+          ],
+          "description": "UNSUPPORTED"
         },
         "undeclared_connections": {
           "enum": [
             "blocked",
             "reachable",
             null
-          ]
+          ],
+          "description": "UNSUPPORTED"
         },
         "ping_throttling": {
           "type": [
             "null",
             "integer"
-          ]
+          ],
+          "description": "UNSUPPORTED"
         },
         "scan_only_declared_subnets": {
           "type": [
             "null",
             "boolean"
-          ]
+          ],
+          "description": "UNSUPPORTED"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "UNSUPPORTED"
     },
     "agents": {
       "type": [
@@ -246,7 +252,8 @@
                 "expect"
               ],
               "additionalProperties": false
-            }
+            },
+            "description": "UNSUPPORTED"
           }
         },
         "required": [

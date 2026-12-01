@@ -22,6 +22,58 @@ namespace Drift.Coordinator.Host.Tests;
 
 internal sealed class CoordinatorHostIntegrationTests {
   [Test]
+  public async Task ReplaceSpec_InvalidDomainAddress_PreservesExistingSpec() {
+    const string original = """
+                            version: v1-preview
+                            network:
+                              subnets:
+                                - address: 10.42.0.0/24
+                              devices: []
+                            """;
+
+    const string invalid = """
+                           version: v1-preview
+                           network:
+                             devices:
+                               - addresses:
+                                   ipv4: 999.999.999.999
+                           """;
+
+    var dataLocation = new TemporaryCoordinatorDataLocation();
+
+    await using var coordinator = await RunningCoordinatorHost.StartAsync(
+      new CoordinatorOptions { Port = TcpUtils.GetFreePort(), AgentPort = TcpUtils.GetFreePort() },
+      NullLogger.Instance,
+      services => services.AddSingleton<ICoordinatorDataLocation>( dataLocation )
+    );
+
+    try {
+      using var client = coordinator.CreateHttpClient();
+      using var originalResponse = await client.PutAsync(
+        "/api/v1/spec", new StringContent( original, Encoding.UTF8, "text/plain" )
+      );
+      Assert.That( originalResponse.StatusCode, Is.EqualTo( HttpStatusCode.NoContent ) );
+
+      using var invalidResponse = await client.PutAsync(
+        "/api/v1/spec", new StringContent( invalid, Encoding.UTF8, "text/plain" )
+      );
+      var error = await invalidResponse.Content.ReadAsStringAsync();
+      using var getResponse = await client.GetAsync( "/api/v1/spec" );
+
+      using ( Assert.EnterMultipleScope() ) {
+        Assert.That( invalidResponse.StatusCode, Is.EqualTo( HttpStatusCode.BadRequest ), error );
+        Assert.That( error, Does.Contain( "999.999.999.999" ) );
+        Assert.That( await getResponse.Content.ReadAsStringAsync(), Is.EqualTo( original ) );
+        Assert.That( await File.ReadAllTextAsync( dataLocation.SpecFile ), Is.EqualTo( original ) );
+      }
+    }
+    finally {
+      await coordinator.StopAsync();
+      Directory.Delete( dataLocation.Directory, true );
+    }
+  }
+
+  [Test]
   public async Task GetSpec_WhenNoSpecHasBeenUploaded_ReturnsNoContent() {
     var dataLocation = new TemporaryCoordinatorDataLocation();
     await using var coordinator = await RunningCoordinatorHost.StartAsync(

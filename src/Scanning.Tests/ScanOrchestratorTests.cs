@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Drift.Domain;
 using Drift.Domain.Scan;
 using Drift.Scanning.Scanners;
+using Drift.Scanning.Scanners.Factories;
 using Drift.Scanning.Tests.Utils;
 using Drift.TestUtilities.IO;
 using Microsoft.Extensions.Logging;
@@ -125,11 +126,120 @@ internal sealed class ScanOrchestratorTests {
     }
   }
 
+  [Test]
+  public async Task ScanAsync_ConcurrentSubnets_PublishSnapshotsInOrder() {
+    var orchestrator = new ScanOrchestrator( new ConcurrentScannerFactory() );
+    var updates = new List<NetworkScanResult>();
+    orchestrator.ResultUpdated += ( _, update ) => updates.Add( update );
+
+    await orchestrator.ScanAsync(
+      new NetworkScanOptions { Cidrs = [new CidrBlock( "192.168.0.0/24" ), new CidrBlock( "10.0.0.0/24" )] },
+      NullLogger.Instance,
+      CancellationToken.None
+    );
+
+    foreach ( var cidr in new[] { new CidrBlock( "192.168.0.0/24" ), new CidrBlock( "10.0.0.0/24" ) } ) {
+      var progress = updates.SelectMany( update => update.Subnets )
+        .Where( subnet => subnet.CidrBlock == cidr )
+        .Select( subnet => subnet.Progress.Value )
+        .ToArray();
+      Assert.That( progress, Is.Not.Empty );
+      Assert.That( progress, Is.Ordered );
+    }
+  }
+
+  [Test]
+  public async Task ScanAsync_UsesPerSubnetRateAndDefault() {
+    var factory = new RateRecordingScannerFactory();
+    var orchestrator = new ScanOrchestrator( factory );
+    var fast = new CidrBlock( "198.18.0.0/16" );
+    var normal = new CidrBlock( "192.168.0.0/24" );
+
+    await orchestrator.ScanAsync(
+      new NetworkScanOptions {
+        Cidrs = [fast, normal], SubnetPingsPerSecond = new Dictionary<CidrBlock, uint> { [fast] = 500 }
+      },
+      NullLogger.Instance,
+      CancellationToken.None
+    );
+
+    using ( Assert.EnterMultipleScope() ) {
+      Assert.That( factory.Rates[fast], Is.EqualTo( 500 ) );
+      Assert.That( factory.Rates[normal], Is.EqualTo( 50 ) );
+    }
+  }
+
   private sealed class FaultingPingTool : IPingTool {
     public Task<PingResult> PingAsync( IPAddress ip, ILogger logger, CancellationToken cancellationToken = default ) {
       return ip.ToString() == "192.168.10.1"
         ? Task.FromException<PingResult>( new IOException( "Test ping failure" ) )
         : Task.FromResult( new PingResult( false ) );
+    }
+  }
+
+  private sealed class ConcurrentScannerFactory : ISubnetScannerFactory {
+    public ISubnetScanner Get( CidrBlock cidr ) => new ConcurrentSubnetScanner();
+  }
+
+  private sealed class RateRecordingScannerFactory : ISubnetScannerFactory {
+    public Dictionary<CidrBlock, uint> Rates {
+      get;
+    } = [];
+
+    public ISubnetScanner Get( CidrBlock cidr ) => new RateRecordingScanner( Rates );
+  }
+
+  private sealed class RateRecordingScanner( Dictionary<CidrBlock, uint> rates ) : ISubnetScanner {
+    public event EventHandler<SubnetScanResult>? ResultUpdated;
+
+    public Task<SubnetScanResult> ScanAsync(
+      SubnetScanOptions options,
+      ILogger logger,
+      CancellationToken cancellationToken = default
+    ) {
+      rates[options.Cidr] = options.PingsPerSecond;
+      var result = new SubnetScanResult {
+        CidrBlock = options.Cidr,
+        Metadata = new Metadata { StartedAt = DateTime.UtcNow },
+        Status = ScanResultStatus.Success,
+        Progress = Percentage.Hundred
+      };
+      ResultUpdated?.Invoke( this, result );
+      return Task.FromResult( result );
+    }
+  }
+
+  private sealed class ConcurrentSubnetScanner : ISubnetScanner {
+    public event EventHandler<SubnetScanResult>? ResultUpdated;
+
+    public async Task<SubnetScanResult> ScanAsync(
+      SubnetScanOptions options,
+      ILogger logger,
+      CancellationToken cancellationToken = default
+    ) {
+      return await Task.Run(
+        () => {
+          for ( byte percentage = 1; percentage < 100; percentage++ ) {
+            ResultUpdated?.Invoke(
+              this,
+              new SubnetScanResult {
+                CidrBlock = options.Cidr,
+                Metadata = new Metadata { StartedAt = DateTime.UtcNow },
+                Status = ScanResultStatus.InProgress,
+                Progress = new Percentage( percentage )
+              }
+            );
+          }
+
+          return new SubnetScanResult {
+            CidrBlock = options.Cidr,
+            Metadata = new Metadata { StartedAt = DateTime.UtcNow },
+            Status = ScanResultStatus.Success,
+            Progress = Percentage.Hundred
+          };
+        },
+        cancellationToken
+      );
     }
   }
 

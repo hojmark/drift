@@ -5,6 +5,26 @@ using Drift.TestUtilities;
 namespace Drift.Spec.Tests;
 
 internal sealed class ValidationTests {
+  [TestCase( 0, false )]
+  [TestCase( -1, false )]
+  [TestCase( 1, true )]
+  [TestCase( 500, true )]
+  [TestCase( 1000, true )]
+  [TestCase( 1001, false )]
+  public void SubnetScanRate_IsValidated( int rate, bool valid ) {
+    var yaml = $"""
+                version: v1-preview
+                network:
+                  subnets:
+                    - address: 198.18.0.0/16
+                      pings_per_second: {rate}
+                """;
+
+    var result = SpecValidator.Validate( yaml, SpecVersion.V1_preview );
+
+    Assert.That( result.IsValid, Is.EqualTo( valid ), result.ToUnitTestMessage() );
+  }
+
   [TestCase(
     1,
     """

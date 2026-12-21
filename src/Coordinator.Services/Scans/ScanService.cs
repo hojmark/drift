@@ -77,10 +77,12 @@ public sealed class ScanService(
       await using var scope = scopeFactory.CreateAsyncScope();
       var scanOrchestrator = scope.ServiceProvider.GetRequiredService<IScanOrchestrator>();
       scan.Update( ScanStatus.Running, 0 );
-      var requestedCidrs = command.Cidrs?.ToList() ?? coordinatorSpec.View.Network.Subnets
+      var declaredSubnets = coordinatorSpec.View.Network.Subnets;
+      var requestedCidrs = command.Cidrs?.ToList() ?? declaredSubnets
         .Where( subnet => subnet.Enabled != false )
         .Select( subnet => new CidrBlock( subnet.Address ) )
         .ToList();
+      var subnetRates = NetworkScanOptions.GetSubnetRates( declaredSubnets );
       var enrolledAgents = agentDirectory.GetEnrolledAgents();
       logger.LogInformation(
         "Scan #{ScanNo} started with {SubnetCount} requested subnets and {AgentCount} enrolled agents",
@@ -143,7 +145,9 @@ public sealed class ScanService(
           scan.No,
           localCidrs.Count
         );
-        var options = new NetworkScanOptions { Cidrs = localCidrs, PingsPerSecond = command.PingsPerSecond };
+        var options = new NetworkScanOptions {
+          Cidrs = localCidrs, PingsPerSecond = command.PingsPerSecond, SubnetPingsPerSecond = subnetRates
+        };
         var precomputedResults = results.ToList();
         EventHandler<NetworkScanResult> progress = ( _, result ) =>
           scan.Update(
@@ -177,7 +181,10 @@ public sealed class ScanService(
           var response =
             await agentGateway.RequestStreamingAsync<ScanSubnetRequest, ScanSubnetProgress, ScanSubnetResponse>(
               assignment.Agent.Id,
-              new ScanSubnetRequest { Cidr = assignment.Cidr, PingsPerSecond = command.PingsPerSecond },
+              new ScanSubnetRequest {
+                Cidr = assignment.Cidr,
+                PingsPerSecond = subnetRates.GetValueOrDefault( assignment.Cidr, command.PingsPerSecond )
+              },
               // TODO Agent progress only carries a percentage, so devices on agent-scanned subnets are not shown live
               //  (only on completion). Stream partial results from agents, like local scans do above.
               progress => scan.Update( ScanStatus.Running, progress.ProgressPercentage ),

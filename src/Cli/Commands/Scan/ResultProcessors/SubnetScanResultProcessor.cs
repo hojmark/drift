@@ -22,15 +22,28 @@ internal static class SubnetScanResultProcessor {
   private const string Na = "n/a";
   private static int _deviceIdCounter;
 
-  internal static List<Device> Process( SubnetScanResult scanResult, Network? network ) {
-    // TODO test throw new Exception( "ads" );
+  internal static List<Device> ProcessFound( SubnetScanResult scanResult, List<DeclaredDevice> declaredDevices ) {
+    var directDiffs = GetDirectDeviceDifferences( declaredDevices, scanResult.DiscoveredDevices.ToList() )
+      .Where( diff => diff.DiffType != DiffType.Removed );
+    return CreateDisplayDevices( directDiffs, declaredDevices, scanResult.DiscoveryAttempts );
+  }
 
-    var declaredDevices = network == null ? [] : network.Devices.Where( d => d.IsEnabled() ).ToList();
+  internal static List<Device> ProcessNotFound(
+    List<DeclaredDevice> declaredDevices,
+    IReadOnlySet<IpV4Address> discoveryAttempts
+  ) {
+    return CreateDisplayDevices(
+      GetDirectDeviceDifferences( declaredDevices, [] ),
+      declaredDevices,
+      discoveryAttempts
+    );
+  }
 
-    var discoveredDevices = scanResult.DiscoveredDevices.ToList();
-
-    var directDiffs = GetDirectDeviceDifferences( declaredDevices, discoveredDevices );
-
+  private static List<Device> CreateDisplayDevices(
+    IEnumerable<ObjectDiff> directDiffs,
+    List<DeclaredDevice> declaredDevices,
+    IReadOnlySet<IpV4Address> discoveryAttempts
+  ) {
     var result = new List<Device>();
 
     foreach ( var diff in directDiffs ) {
@@ -52,7 +65,7 @@ internal static class SubnetScanResultProcessor {
       }
 
       var declaredDevice = matchingDeclared.SingleOrDefault();
-      var displayDevice = CreateDisplayDevice( diff.DiffType, device, declaredDevice, scanResult );
+      var displayDevice = CreateDisplayDevice( diff.DiffType, device, declaredDevice, discoveryAttempts );
 
       result.Add( displayDevice );
     }
@@ -77,7 +90,7 @@ internal static class SubnetScanResultProcessor {
     DiffType state,
     IAddressableDevice device,
     DeclaredDevice? declaredDevice,
-    SubnetScanResult scanResult
+    IReadOnlySet<IpV4Address> discoveryAttempts
   ) {
     var declaredState = declaredDevice?.State;
     var discoveredState = state == DiffType.Removed ? DiscoveredDeviceState.Offline : DiscoveredDeviceState.Online;
@@ -89,9 +102,13 @@ internal static class SubnetScanResultProcessor {
     var macAddress = device.Addresses.OfType<MacAddress>().Cast<MacAddress?>().SingleOrDefault();
 
     var deviceRenderState = DeviceRenderState.From( declaredState, discoveredState, unknownAllowed );
-    deviceRenderState = ip == null || scanResult.DiscoveryAttempts.Contains( new IpV4Address( ip ) )
-      ? deviceRenderState
-      : new DeviceRenderState( deviceRenderState.State, deviceRenderState.Icon, "[red]Unknown (not scanned)[/]" );
+    if ( state == DiffType.Removed && ( ip == null || !discoveryAttempts.Contains( new IpV4Address( ip ) ) ) ) {
+      deviceRenderState = new DeviceRenderState(
+        DeviceState.Undefined,
+        "[yellow]?[/]",
+        ip is null ? "[yellow]Unknown (scan coverage unknown)[/]" : "[yellow]Unknown (not scanned)[/]"
+      );
+    }
 
     var vendor = macAddress is { } m ? OuiDatabase.LookupVendor( m ) : null;
 

@@ -1,8 +1,10 @@
 ﻿Scanning 1 subnet
   192.168.0.0/24 (254 addresses, estimated scan time is 00:00:05.0800000)
 
-192.168.0.0/24 (3 devices)
+192.168.0.0/24 (1 devices)
+└── 192.168.0.70  n/a                           Online (unknown device)  
+
+Not found (2 devices)
 ├── 192.168.0.10  10-10-10-10-10-10 •  device1  Unknown (not scanned)  
-├── 192.168.0.70  n/a                           Online (unknown device)  
-└── n/a           20-20-20-20-20-20 •  device2  Offline  
+└── n/a           20-20-20-20-20-20 •  device2  Unknown (scan coverage unknown)
 

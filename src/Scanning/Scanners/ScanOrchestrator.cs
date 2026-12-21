@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using Drift.Domain;
 using Drift.Domain.Scan;
@@ -20,17 +19,20 @@ internal sealed class ScanOrchestrator( ISubnetScannerFactory subnetScannerFacto
     logger.LogDebug( "Starting network scan at {StartedAt}", startedAt.ToString( CultureInfo.InvariantCulture ) );
 
     var subnetScanners = CreateScanners( options ); // TODO create scan tasks that encapsulate this logic better
-    var subnetIntermediateResults = new ConcurrentDictionary<CidrBlock, SubnetScanResult>();
+    var subnetIntermediateResults = new Dictionary<CidrBlock, SubnetScanResult>();
+    var progressLock = new Lock();
     var subnetScanTasks = new List<Task<SubnetScanResult>>();
 
     foreach ( var (cidr, subnetScanner) in subnetScanners ) {
       var task = RunScanAsync(
         cidr,
         subnetScanner,
-        options.PingsPerSecond,
+        options.GetPingsPerSecond( cidr ),
         result => {
-          subnetIntermediateResults[cidr] = result;
-          UpdateProgress( startedAt, subnetIntermediateResults.Values );
+          lock ( progressLock ) {
+            subnetIntermediateResults[cidr] = result;
+            UpdateProgress( startedAt, subnetIntermediateResults.Values );
+          }
         },
         logger,
         cancellationToken

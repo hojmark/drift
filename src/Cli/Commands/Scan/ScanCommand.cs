@@ -101,7 +101,7 @@ internal sealed class ScanCommandHandler(
     }
 
     var resolvedSubnets = await ResolveLocalSubnetsAsync( inventory );
-    var scanRequest = BuildScanRequest( resolvedSubnets );
+    var scanRequest = BuildScanRequest( resolvedSubnets, inventory.Network.Subnets );
     PrintScanSummary( resolvedSubnets, scanRequest );
     var exitCode = await StartUiAsync( parameters, inventory, localScanOrchestrator, scanRequest, cancellationToken );
 
@@ -180,8 +180,14 @@ internal sealed class ScanCommandHandler(
     return await subnetProvider.GetAsync();
   }
 
-  private static NetworkScanOptions BuildScanRequest( List<ResolvedSubnet> resolvedSubnets ) {
-    return new NetworkScanOptions { Cidrs = resolvedSubnets.Select( subnet => subnet.Cidr ).Distinct().ToList() };
+  private static NetworkScanOptions BuildScanRequest(
+    List<ResolvedSubnet> resolvedSubnets,
+    List<DeclaredSubnet> declaredSubnets
+  ) {
+    return new NetworkScanOptions {
+      Cidrs = resolvedSubnets.Select( subnet => subnet.Cidr ).Distinct().ToList(),
+      SubnetPingsPerSecond = NetworkScanOptions.GetSubnetRates( declaredSubnets )
+    };
   }
 
   private void PrintScanSummary( List<ResolvedSubnet> resolvedSubnets, NetworkScanOptions scanRequest ) {

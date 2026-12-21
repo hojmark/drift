@@ -62,7 +62,7 @@ internal class FileSystemSpecProvider( IOutputManager output ) : ISpecFileProvid
       try {
         spec = YamlConverter.Deserialize( specFileContents );
       }
-      catch ( YamlException exception ) {
+      catch ( Exception exception ) when ( exception is YamlException or ArgumentException or FormatException ) {
         output.Log.LogError( exception, "Network spec could not be loaded: {SpecPath}", filePath );
         output.Normal.WriteLineError( $"Network spec could not be loaded: {filePath}" );
         throw new InvalidSpecException( $"Network spec could not be loaded: {filePath}", exception );

@@ -1,72 +1,103 @@
 using Drift.Cli.Commands.Scan.Models;
-using Drift.Domain;
 using Spectre.Console;
 
 namespace Drift.Cli.Commands.Scan.Interactive.Ui;
 
 internal static class TreeRenderer {
   internal static IEnumerable<Tree> Render(
-    List<Subnet> subnets,
-    CidrBlock? selected,
+    List<ScanGroup> groups,
+    string? selectedGroup,
     uint viewPortHeight,
     uint scrollOffset,
     bool showAccordionSymbols = true
   ) {
     var trees = new List<Tree>();
+    var viewport = new Viewport( scrollOffset, viewPortHeight );
     int currentRow = 0;
     int renderedRows = 0;
 
-    foreach ( var subnet in subnets ) {
-      int treeHeight = subnet.GetHeight();
-      bool isSelected = subnet.Cidr == selected;
+    for ( var i = 0; i < groups.Count; i++ ) {
+      var group = groups[i];
+      renderedRows += RenderVisibleGroup(
+        trees, groups, group, group.Key == selectedGroup, showAccordionSymbols, viewport, currentRow, renderedRows
+      );
+      currentRow += group.GetHeight();
 
-      // Check if this tree starts within the visible area
-      if ( currentRow + treeHeight > scrollOffset && currentRow < scrollOffset + viewPortHeight ) {
-        // Calculate how many rows of this tree we can show
-        int treeStartRow = (int) Math.Max( 0, scrollOffset - currentRow );
-        int remainingRows = (int) ( viewPortHeight - renderedRows );
-        int maxDeviceRows = Math.Min( remainingRows - 1, treeHeight - 1 - treeStartRow ); // -1 for header
-
-        if ( treeStartRow == 0 ) {
-          // Show the full tree header
-          if ( maxDeviceRows >= 0 ) {
-            trees.Add( BuildTree( subnet, subnets, isSelected, showAccordionSymbols, maxDeviceRows ) );
-            renderedRows += Math.Min( treeHeight, remainingRows );
-          }
-        }
-        else if ( treeStartRow < treeHeight && subnet.IsExpanded ) {
-          // Show partial tree (skip header, show some devices)
-          int devicesToSkip = treeStartRow - 1; // -1 because we're skipping the header
-          int devicesToShow =
-            Math.Min(
-              maxDeviceRows + 1, // +1 because the header is not shown (makes room for additional device)
-              subnet.Devices.Count - devicesToSkip
-            );
-
-          if ( devicesToShow > 0 ) {
-            trees.Add( BuildPartialTree( subnet, subnets, devicesToSkip ) );
-            renderedRows += devicesToShow;
-          }
-        }
+      if ( showAccordionSymbols && group.IsExpanded && i < groups.Count - 1 ) {
+        renderedRows += RenderSeparator( trees, viewport, currentRow, renderedRows );
+        currentRow++;
       }
-
-      currentRow += treeHeight;
     }
 
     return trees;
   }
 
-  private static Tree BuildPartialTree( Subnet subnet, List<Subnet> subnets, int skipDevices ) {
+  private static int RenderVisibleGroup(
+    List<Tree> trees,
+    List<ScanGroup> groups,
+    ScanGroup group,
+    bool isSelected,
+    bool showAccordionSymbols,
+    Viewport viewport,
+    int currentRow,
+    int renderedRows
+  ) {
+    var treeHeight = group.GetHeight();
+    if ( !viewport.Intersects( currentRow, treeHeight ) ) {
+      return 0;
+    }
+
+    var startRow = (int) Math.Max( 0, viewport.Offset - currentRow );
+    var remainingRows = (int) ( viewport.Height - renderedRows );
+    var maxDeviceRows = Math.Min( remainingRows - 1, treeHeight - 1 - startRow );
+
+    if ( startRow == 0 && maxDeviceRows >= 0 ) {
+      trees.Add( BuildTree( group, groups, isSelected, showAccordionSymbols, maxDeviceRows ) );
+      return Math.Min( treeHeight, remainingRows );
+    }
+
+    if ( startRow == 0 || startRow >= treeHeight || !group.IsExpanded ) {
+      return 0;
+    }
+
+    var devicesToSkip = startRow - 1; // The header is above the viewport.
+    var devicesToShow = Math.Min( maxDeviceRows + 1, group.Devices.Count - devicesToSkip );
+    if ( devicesToShow <= 0 ) {
+      return 0;
+    }
+
+    trees.Add( BuildPartialTree( group, groups, devicesToSkip, devicesToShow, showAccordionSymbols ) );
+    return devicesToShow;
+  }
+
+  private static int RenderSeparator( List<Tree> trees, Viewport viewport, int row, int renderedRows ) {
+    if ( !viewport.Contains( row ) || renderedRows >= viewport.Height ) {
+      return 0;
+    }
+
+    trees.Add( new Tree( " " ).DefaultStyle() );
+    return 1;
+  }
+
+  private readonly record struct Viewport( uint Offset, uint Height ) {
+    public bool Intersects( int row, int height ) => row + height > Offset && row < Offset + Height;
+
+    public bool Contains( int row ) => row >= Offset && row < Offset + Height;
+  }
+
+  private static Tree BuildPartialTree(
+    ScanGroup group, List<ScanGroup> groups, int skipDevices, int deviceCount, bool truncateVendor
+  ) {
     // Create a tree with an empty header since we're showing a continuation
     var tree = new Tree( string.Empty ).DefaultStyle();
 
-    var devices = subnet.Devices
+    var devices = group.Devices
       .Skip( skipDevices )
+      .Take( deviceCount )
       .ToList();
 
     foreach ( var device in devices ) {
-      var deviceString = RenderDevice( device, subnets );
-      tree.AddNode( deviceString );
+      tree.AddNode( new DeviceRow( device, groups, truncateVendor ) );
     }
 
     return tree;
@@ -77,58 +108,43 @@ internal static class TreeRenderer {
   }
 
   private static Tree BuildTree(
-    Subnet subnet,
-    List<Subnet> subnets,
+    ScanGroup group,
+    List<ScanGroup> groups,
     bool isSelected,
     bool showAccordionSymbols,
-    int? maxDeviceCount = null
+    int maxDeviceCount
   ) {
     var symbol = showAccordionSymbols
-      ? ( subnet.IsExpanded ? "▾ " : "▸ " )
+      ? ( group.IsExpanded ? "▾ " : "▸ " )
       : string.Empty;
 
     string summary =
-      $"[grey]({subnet.Devices.Count} devices)[/]"; // +
-    // $"{subnet.Devices.Count( d => d.IsOnline )} online, " +
-    // $"{subnet.Devices.Count( d => !d.IsOnline )} offline)[/]";
+      $"[grey]({group.Devices.Count} devices)[/]"; // +
+    // $"{group.Devices.Count( d => d.IsOnline )} online, " +
+    // $"{group.Devices.Count( d => !d.IsOnline )} offline)[/]";
 
-    string header = $"{symbol}{subnet.Cidr}";
+    string header = $"{symbol}{Markup.Escape( group.Name )}";
     string formattedHeader = isSelected
       ? $"[black on yellow]{header}[/] {summary}"
       : $"[cyan]{header}[/] {summary}";
 
     var tree = new Tree( formattedHeader ).DefaultStyle();
 
-    if ( subnet.IsExpanded ) {
-      var devices = subnet.Devices;
-      if ( maxDeviceCount is not null ) {
-        devices = devices.Take( maxDeviceCount.Value ).ToList();
-      }
+    if ( !group.IsExpanded ) {
+      return tree;
+    }
 
-      foreach ( var device in devices ) {
-        var deviceString = RenderDevice( device, subnets );
-        tree.AddNode( deviceString );
-      }
+    var isTruncated = maxDeviceCount < group.Devices.Count;
+    // The ellipsis itself occupies a row in the viewport.
+    var visibleDevices = isTruncated ? Math.Max( 0, maxDeviceCount - 1 ) : maxDeviceCount;
+    foreach ( var device in group.Devices.Take( visibleDevices ) ) {
+      tree.AddNode( new DeviceRow( device, groups, showAccordionSymbols ) );
+    }
 
-      // Show ellipsis if tree was truncated
-      if ( maxDeviceCount is not null && maxDeviceCount < subnet.Devices.Count ) {
-        tree.AddNode( "[grey]...[/]" );
-      }
+    if ( isTruncated && maxDeviceCount > 0 ) {
+      tree.AddNode( "[grey]...[/]" );
     }
 
     return tree;
-  }
-
-  private static string RenderDevice( Device device, List<Subnet> subnets ) {
-    var vendor = device.Vendor != null ? $"  [grey]{device.Vendor}[/]" : string.Empty;
-    return
-      // device.Status + " " +
-      $"{device.Ip.PadRight( subnets.GetIpWidth() )}  " +
-      $"{device.Mac.PadRight( subnets.GetMacWidth() )}  " +
-      $"{device.Id.PadRight( subnets.GetIdWidth() )}  " +
-      // TODO note not raw version
-      // $"{device.StateText.PadRightLocal( device.StateText.Length, subnets.GetStateTextWidth() )}  " +
-      device.State.Text + vendor + "  ";
-    // "[grey]Few seconds ago[/]";
   }
 }

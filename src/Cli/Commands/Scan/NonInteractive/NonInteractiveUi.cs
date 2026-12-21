@@ -77,21 +77,21 @@ internal sealed class NonInteractiveUi( IOutputManager output, IScanOrchestrator
   }
 
   private void RenderResult( NetworkScanResult result, Network? network, OutputFormat outputFormat ) {
-    var uiSubnets = NetworkScanResultProcessor.Process( result, network );
+    var scanGroups = NetworkScanResultProcessor.Process( result, network );
 
-    IRenderer<List<Subnet>> renderer =
+    IRenderer<List<ScanGroup>> renderer =
       outputFormat switch {
         OutputFormat.Normal => new NormalScanRenderer( output.Normal ),
         OutputFormat.Log => new LogScanRenderer( output.Log ),
         OutputFormat.Json => new JsonScanRenderer( output.Json ),
-        _ => new NullRenderer<IList<Subnet>>()
+        _ => new NullRenderer<IList<ScanGroup>>()
       };
 
     output.Log.LogDebug( "Render result using {RendererType}", renderer.GetType().Name );
 
     output.Normal.WriteLine();
 
-    renderer.Render( uiSubnets );
+    renderer.Render( scanGroups );
   }
 
   private async Task<NetworkScanResult> PerformScanAsync(

@@ -175,6 +175,42 @@ internal sealed class ScanServiceTests {
   }
 
   [Test]
+  public async Task Start_UsesDeclaredRateForLocalSubnets() {
+    var fast = new CidrBlock( "198.18.0.0/16" );
+    var normal = new CidrBlock( "192.168.1.0/24" );
+    var orchestrator = new RecordingScanOrchestrator();
+    var services = new ServiceCollection();
+    services.AddScoped<IScanOrchestrator>( _ => orchestrator );
+    services.AddScoped<IInterfaceSubnetProvider>( _ => new FixedInterfaceSubnetProvider( fast, normal ) );
+    await using var provider = services.BuildServiceProvider();
+    var service = new ScanService(
+      provider.GetRequiredService<IServiceScopeFactory>(),
+      new InMemoryAgentDirectory( [] ),
+      new CoordinatorSpec( new Inventory {
+        Network = new Network {
+          Subnets = [
+            new DeclaredSubnet { Address = fast.ToString(), PingsPerSecond = 500 },
+            new DeclaredSubnet { Address = normal.ToString() }
+          ]
+        }
+      } ),
+      NullLogger.Instance
+    );
+
+    var response = service.Start( new StartScanCommand() );
+    ScanEventData? finalEvent = null;
+    await foreach ( var scanEvent in service.Watch( response.ScanId, CancellationToken.None ) ) {
+      finalEvent = scanEvent;
+    }
+
+    using ( Assert.EnterMultipleScope() ) {
+      Assert.That( finalEvent?.Status, Is.EqualTo( ScanStatus.Completed ) );
+      Assert.That( orchestrator.Options!.GetPingsPerSecond( fast ), Is.EqualTo( 500 ) );
+      Assert.That( orchestrator.Options.GetPingsPerSecond( normal ), Is.EqualTo( 50 ) );
+    }
+  }
+
+  [Test]
   public void GetRootCauseMessage_RpcExceptionWithDebugException_ReturnsTransportError() {
     var exception = new Grpc.Core.RpcException( new Grpc.Core.Status(
       Grpc.Core.StatusCode.Unavailable,
@@ -207,6 +243,11 @@ internal sealed class ScanServiceTests {
   private sealed class RecordingScanOrchestrator : IScanOrchestrator {
     public event EventHandler<NetworkScanResult>? ResultUpdated;
 
+    public NetworkScanOptions? Options {
+      get;
+      private set;
+    }
+
     public List<CidrBlock> ScannedCidrs {
       get;
     } = [];
@@ -216,6 +257,7 @@ internal sealed class ScanServiceTests {
       Microsoft.Extensions.Logging.ILogger logger,
       CancellationToken cancellationToken
     ) {
+      Options = options;
       ScannedCidrs.AddRange( options.Cidrs );
       var result = new NetworkScanResult {
         Metadata = new Metadata { StartedAt = DateTime.UtcNow, EndedAt = DateTime.UtcNow },

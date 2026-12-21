@@ -18,8 +18,8 @@ internal sealed partial class ScanInteractiveTests {
     var cidr = new CidrBlock( "192.168.0.0/24" );
     layout.SetScanTree(
       TreeRenderer.Render(
-        [new Subnet { Cidr = cidr, Devices = [], IsExpanded = false }],
-        cidr,
+        [new SubnetGroup { Cidr = cidr, Devices = [], IsExpanded = false }],
+        cidr.ToString(),
         layout.AvailableRows,
         0
       )
@@ -59,7 +59,7 @@ internal sealed partial class ScanInteractiveTests {
     layout.SetScanTree(
       TreeRenderer.Render(
         NetworkScanResultProcessor.Process( scanResult, null ),
-        cidr,
+        cidr.ToString(),
         layout.AvailableRows,
         0
       )

@@ -1,6 +1,7 @@
 using Drift.Domain;
 using Drift.Domain.Device.Addresses;
 using Drift.Domain.Device.Declared;
+using Drift.Domain.Scan;
 
 namespace Drift.Spec.Dtos.V1_preview.Mappers;
 
@@ -104,7 +105,14 @@ public static partial class Mapper {
   private static DeclaredSubnet Map( Subnet dto ) {
     // ArgumentNullException.ThrowIfNull( dto.Address );
 
-    var subnet = new DeclaredSubnet { Address = dto.Address };
+    if ( dto.PingsPerSecond is < 1 or > (int) NetworkScanOptions.MaxSubnetPingsPerSecond ) {
+      // TODO how to refer to yaml config programatically?
+      throw new ArgumentOutOfRangeException(
+        nameof(dto), $"Subnet pings_per_second must be between 1 and {NetworkScanOptions.MaxSubnetPingsPerSecond}."
+      );
+    }
+
+    var subnet = new DeclaredSubnet { Address = dto.Address, PingsPerSecond = (uint?) dto.PingsPerSecond };
 
     if ( dto.Id != null ) {
       subnet.Id = dto.Id;

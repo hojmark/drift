@@ -1,10 +1,60 @@
 using Drift.Domain.Device.Declared;
 using Drift.Spec.Dtos.V1_preview;
 using Drift.Spec.Dtos.V1_preview.Mappers;
+using Drift.Spec.Serialization;
 
 namespace Drift.Spec.Tests;
 
 internal sealed class MapperTests {
+  [Test]
+  public void Subnet_ScanRate_RoundTrips() {
+    var dto = new DriftSpec {
+      Version = "v1-preview",
+      Network = new Network { Subnets = [new Subnet { Address = "198.18.0.0/16", PingsPerSecond = 500 }] }
+    };
+
+    var domain = Mapper.ToDomain( dto );
+    var roundTripped = Mapper.ToDto( domain );
+
+    using ( Assert.EnterMultipleScope() ) {
+      Assert.That( domain.Network.Subnets.Single().PingsPerSecond, Is.EqualTo( 500 ) );
+      Assert.That( roundTripped.Network.Subnets!.Single().PingsPerSecond, Is.EqualTo( 500 ) );
+    }
+  }
+
+  [Test]
+  public void Subnet_ScanRate_YamlRoundTrips() {
+    const string yaml = """
+                        version: v1-preview
+                        network:
+                          subnets:
+                            - address: 198.18.0.0/16
+                              pings_per_second: 500
+                        """;
+
+    var inventory = YamlConverter.Deserialize( yaml );
+    var roundTripped = YamlConverter.Serialize( inventory );
+
+    using ( Assert.EnterMultipleScope() ) {
+      Assert.That( inventory.Network.Subnets.Single().PingsPerSecond, Is.EqualTo( 500 ) );
+      Assert.That( roundTripped, Does.Contain( "pings_per_second: 500" ) );
+    }
+  }
+
+  [TestCase( 0 )]
+  [TestCase( 1001 )]
+  public void Subnet_InvalidScanRate_CannotBeDeserialized( int rate ) {
+    var yaml = $"""
+                version: v1-preview
+                network:
+                  subnets:
+                    - address: 198.18.0.0/16
+                      pings_per_second: {rate}
+                """;
+
+    Assert.Throws<ArgumentOutOfRangeException>( () => YamlConverter.Deserialize( yaml ) );
+  }
+
   [Test]
   public void Device_WithoutState_DefaultsToUp() {
     // Arrange

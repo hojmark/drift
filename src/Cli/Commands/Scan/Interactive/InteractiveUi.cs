@@ -32,7 +32,7 @@ internal class InteractiveUi : IAsyncDisposable {
   private readonly IConsoleKeyWatcher _consoleKeyWatcher;
   private readonly IConsoleResizeWatcher _consoleResizeWatcher;
 
-  private readonly List<Subnet> _subnets = [];
+  private readonly List<ScanGroup> _scanGroups = [];
   private readonly NetworkScanOptions _scanRequest;
   private readonly IKeyMap _keyMap;
 
@@ -68,12 +68,12 @@ internal class InteractiveUi : IAsyncDisposable {
     _logWatcher = new LogWatcher( _outputManager );
     _logWatcher.LogUpdated += OnLogUpdated;
 
-    SubnetView = new SubnetView( () => _layout.AvailableRows );
+    ScanGroupView = new ScanGroupView( () => _layout.AvailableRows );
     _logView = new LogView( () => _layout.AvailableRows );
     _layout.ShowLogs = initialLogExpansion;
   }
 
-  private SubnetView SubnetView {
+  private ScanGroupView ScanGroupView {
     get;
     set;
   }
@@ -153,10 +153,10 @@ internal class InteractiveUi : IAsyncDisposable {
   }
 
   private Task UpdateLayoutAsync() {
-    SubnetView.Subnets = _subnets;
-    _layout.SetDebug( SubnetView.DebugData );
+    ScanGroupView.Groups = _scanGroups;
+    _layout.SetDebug( ScanGroupView.DebugData );
     _layout.SetLog( _logView );
-    _layout.SetScanTree( SubnetView );
+    _layout.SetScanTree( ScanGroupView );
     _layout.SetProgress( _progress );
     return Task.CompletedTask;
   }
@@ -167,34 +167,34 @@ internal class InteractiveUi : IAsyncDisposable {
         _running.Cancel();
         break;
       case UiAction.ScrollUp:
-        SubnetView.ScrollOffset -= ScrollAmount;
+        ScanGroupView.ScrollOffset -= ScrollAmount;
         // TODO should be separately scrollable
         _logView.ScrollOffset -= ScrollAmount;
         break;
       case UiAction.ScrollDown:
-        SubnetView.ScrollOffset += ScrollAmount;
+        ScanGroupView.ScrollOffset += ScrollAmount;
         // TODO should be separately scrollable
         _logView.ScrollOffset += ScrollAmount;
         break;
       case UiAction.ScrollUpPage:
-        SubnetView.ScrollOffset -= (int) _layout.AvailableRows;
+        ScanGroupView.ScrollOffset -= (int) _layout.AvailableRows;
         _logView.ScrollOffset -= (int) _layout.AvailableRows;
         break;
       case UiAction.ScrollDownPage:
-        SubnetView.ScrollOffset += (int) _layout.AvailableRows;
+        ScanGroupView.ScrollOffset += (int) _layout.AvailableRows;
         _logView.ScrollOffset += (int) _layout.AvailableRows;
         break;
       case UiAction.MoveUp:
-        SubnetView.SelectPrevious();
+        ScanGroupView.SelectPrevious();
         break;
       case UiAction.MoveDown:
-        SubnetView.SelectNext();
+        ScanGroupView.SelectNext();
         break;
-      case UiAction.ToggleSubnet:
-        SubnetView.ToggleSelected();
+      case UiAction.ToggleGroup:
+        ScanGroupView.ToggleSelected();
         break;
       case UiAction.RestartScan:
-        _subnets.Clear();
+        _scanGroups.Clear();
         StartScanAsync();
         break;
       case UiAction.ToggleLog:
@@ -211,24 +211,24 @@ internal class InteractiveUi : IAsyncDisposable {
 
   private void OnScanResultUpdated( object? sender, NetworkScanResult scanResult ) {
     try {
-      lock ( _subnets ) {
+      lock ( _scanGroups ) {
         _progress = scanResult.Progress;
 
-        var subnets = NetworkScanResultProcessor.Process( scanResult, _network );
+        var groups = NetworkScanResultProcessor.Process( scanResult, _network );
 
-        var existing = _subnets.ToDictionary( s => s.Cidr );
-        var updated = new List<Subnet>();
+        var existing = _scanGroups.ToDictionary( group => group.Key );
+        var updated = new List<ScanGroup>();
 
-        foreach ( var subnet in subnets ) {
-          if ( existing.TryGetValue( subnet.Cidr, out var existingSubnet ) ) {
-            subnet.IsExpanded = existingSubnet.IsExpanded;
+        foreach ( var group in groups ) {
+          if ( existing.TryGetValue( group.Key, out var existingGroup ) ) {
+            group.IsExpanded = existingGroup.IsExpanded;
           }
 
-          updated.Add( subnet );
+          updated.Add( group );
         }
 
-        _subnets.Clear();
-        _subnets.AddRange( updated );
+        _scanGroups.Clear();
+        _scanGroups.AddRange( updated );
         _scanUpdateSignal.TrySetResult();
         _scanUpdateSignal = new TaskCompletionSource( TaskCreationOptions.RunContinuationsAsynchronously );
       }

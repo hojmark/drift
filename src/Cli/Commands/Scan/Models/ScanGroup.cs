@@ -1,11 +1,12 @@
-using Drift.Domain;
-
 namespace Drift.Cli.Commands.Scan.Models;
 
-internal class Subnet {
-  public required CidrBlock Cidr {
+internal abstract class ScanGroup {
+  public abstract string Key {
     get;
-    set;
+  }
+
+  public abstract string Name {
+    get;
   }
 
   public required List<Device> Devices {

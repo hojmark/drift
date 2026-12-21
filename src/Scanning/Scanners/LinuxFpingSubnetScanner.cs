@@ -1,12 +1,11 @@
-using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.Versioning;
 using Drift.Common;
 using Drift.Domain;
-using Drift.Domain.Device.Addresses;
-using Drift.Domain.Device.Discovered;
 using Drift.Domain.Scan;
+using Drift.Scanning.Arp;
 using Microsoft.Extensions.Logging;
 
 namespace Drift.Scanning.Scanners;
@@ -28,54 +27,87 @@ internal sealed class LinuxFpingSubnetScanner : ISubnetScanner {
 
     var startedAt = DateTime.Now;
 
+    if ( ipRange.Count == 0 ) {
+      return new SubnetScanResult {
+        Metadata = new Metadata { StartedAt = startedAt, EndedAt = startedAt },
+        Status = ScanResultStatus.Error,
+        ErrorMessage = "The subnet has no usable IP addresses to scan.",
+        CidrBlock = options.Cidr
+      };
+    }
+
     var stopwatch = new Stopwatch();
     stopwatch.Start();
 
     var pingInterval = 1000 / options.PingsPerSecond;
 
-    var discoveredDevices = new List<DiscoveredDevice>();
-
+    var arpTables = new LinuxArpTableProvider();
+    var state = new FpingScanState(
+      LocalMacAddresses.Get(),
+      ip => HostnameResolver.GetHostNameAsync( ip )
+    );
     var pingTool = new ToolWrapper( "fping" );
-    pingTool.OutputDataReceived += data => {
-      if ( string.IsNullOrEmpty( data ) ) {
-        return;
+    pingTool.OutputDataReceived += line => {
+      if ( IPAddress.TryParse( line, out var ip ) && ip.AddressFamily == AddressFamily.InterNetwork ) {
+        state.Record( ip, arpTables.Cached );
       }
-
-      discoveredDevices.Add( new DiscoveredDevice {
-        Addresses = new DeviceAddressSet( ip: new IpV4Address( data ) ).ToAddresses()
-      } );
-      var elapsed = stopwatch.Elapsed;
-      var estimatedScanned = elapsed.TotalSeconds * options.PingsPerSecond;
-      var progress = Math.Min( 99, Math.Ceiling( ( estimatedScanned / ipRange.Count ) * 100 ) );
-      ResultUpdated?.Invoke(
-        this,
-        new SubnetScanResult {
-          Metadata = new Metadata { StartedAt = startedAt },
-          CidrBlock = options.Cidr,
-          Status = ScanResultStatus.InProgress,
-          DiscoveredDevices = discoveredDevices.ToImmutableArray(),
-          DiscoveryAttempts = discoveredDevices
-            .SelectMany( device => device.Addresses.OfType<IpV4Address>() )
-            .ToImmutableHashSet(),
-          Progress = (Percentage) progress
-        } );
     };
 
-    var fping = await pingTool.ExecuteAsync(
-      $"--alive --interval={pingInterval} --generate {options.Cidr}",
-      logger,
-      cancellationToken
-    );
+    Percentage EstimateProgress() {
+      var percentage = stopwatch.Elapsed.TotalSeconds * options.PingsPerSecond / ipRange.Count * 100;
+      return new Percentage( (byte) Math.Min( 99, Math.Ceiling( percentage ) ) );
+    }
 
-    var result =
-      FpingScanResultMapper.Create( options.Cidr, ipRange, discoveredDevices, fping, startedAt, DateTime.Now );
+    void PublishProgress() {
+      var snapshot = state.RefreshAndCapture( arpTables.Cached );
+      var update = FpingScanResultMapper.CreateProgress( options.Cidr, snapshot, startedAt, EstimateProgress() );
+      ResultUpdated?.Invoke( this, update );
+    }
+
+    using var progressCancellation = new CancellationTokenSource();
+    var progressTask = PublishProgressAsync( PublishProgress, progressCancellation.Token );
+    ToolResult fping;
+    try {
+      fping = await pingTool.ExecuteAsync(
+        $"--alive --interval={pingInterval} --generate {options.Cidr}",
+        logger,
+        cancellationToken
+      );
+    }
+    finally {
+      await progressCancellation.CancelAsync();
+      await progressTask;
+    }
+
+    var endedAt = DateTime.Now;
+    await state.WaitForHostnamesAsync();
+    var result = FpingScanResultMapper.Create(
+      options.Cidr,
+      ipRange,
+      state.RefreshAndCapture( arpTables.Fresh ).Devices,
+      fping,
+      startedAt,
+      endedAt,
+      EstimateProgress()
+    );
+    ResultUpdated?.Invoke( this, result );
 
     if ( result.Status == ScanResultStatus.Error ) {
       logger.LogError( "{ErrorMessage}", result.ErrorMessage );
     }
 
-    ResultUpdated?.Invoke( this, result );
-
     return result;
+  }
+
+  private static async Task PublishProgressAsync( Action publish, CancellationToken cancellationToken ) {
+    using var timer = new PeriodicTimer( TimeSpan.FromMilliseconds( 250 ) );
+    try {
+      while ( await timer.WaitForNextTickAsync( cancellationToken ) ) {
+        publish();
+      }
+    }
+    catch ( OperationCanceledException ) when ( cancellationToken.IsCancellationRequested ) {
+      // The fping process has completed or stopped.
+    }
   }
 }

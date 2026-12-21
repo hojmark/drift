@@ -70,7 +70,12 @@ public static partial class Mapper {
   }
 
   private static Subnet Map( DeclaredSubnet domain ) {
-    return new Subnet { Id = domain.Id, Address = domain.Address, Enabled = domain.Enabled };
+    return new Subnet {
+      Id = domain.Id,
+      Address = domain.Address,
+      Enabled = domain.Enabled,
+      PingsPerSecond = domain.PingsPerSecond is { } rate ? checked((int) rate) : null
+    };
   }
 
   private static Device Map( DeclaredDevice domain ) {

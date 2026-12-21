@@ -9,13 +9,31 @@ using Drift.Domain.Scan;
 namespace Drift.Scanning.Scanners;
 
 internal static class FpingScanResultMapper {
+  internal static SubnetScanResult CreateProgress(
+    CidrBlock cidr,
+    FpingScanSnapshot snapshot,
+    DateTime startedAt,
+    Percentage progress
+  ) {
+    return new SubnetScanResult {
+      Metadata = new Metadata { StartedAt = startedAt },
+      CidrBlock = cidr,
+      Status = ScanResultStatus.InProgress,
+      DiscoveredDevices = snapshot.Devices,
+      // Only responding addresses are known to have been probed until fping completes.
+      DiscoveryAttempts = snapshot.DiscoveryAttempts,
+      Progress = progress
+    };
+  }
+
   internal static SubnetScanResult Create(
     CidrBlock cidr,
     IReadOnlyCollection<IPAddress> ipRange,
     IReadOnlyCollection<DiscoveredDevice> discoveredDevices,
     ToolResult toolResult,
     DateTime startedAt,
-    DateTime endedAt
+    DateTime endedAt,
+    Percentage? estimatedProgress = null
   ) {
     var status = toolResult.Cancelled
       ? ScanResultStatus.Canceled
@@ -47,7 +65,8 @@ internal static class FpingScanResultMapper {
       CidrBlock = cidr,
       DiscoveredDevices = discoveredDevices.ToImmutableArray(),
       DiscoveryAttempts = discoveryAttempts,
-      ErrorMessage = errorMessage
+      ErrorMessage = errorMessage,
+      Progress = status == ScanResultStatus.Success ? Percentage.Hundred : estimatedProgress ?? Percentage.Zero
     };
   }
 }

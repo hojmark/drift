@@ -9,7 +9,7 @@ internal class DefaultKeyMap : IKeyMap {
     ConsoleKey.PageDown => UiAction.ScrollDownPage,
     ConsoleKey.UpArrow => UiAction.MoveUp,
     ConsoleKey.DownArrow => UiAction.MoveDown,
-    ConsoleKey.Enter or ConsoleKey.Spacebar => UiAction.ToggleSubnet,
+    ConsoleKey.Enter or ConsoleKey.Spacebar => UiAction.ToggleGroup,
     ConsoleKey.R => UiAction.RestartScan,
     ConsoleKey.L => UiAction.ToggleLog,
     ConsoleKey.F1 => UiAction.ToggleDebug,

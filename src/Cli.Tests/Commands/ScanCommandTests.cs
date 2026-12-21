@@ -267,6 +267,36 @@ internal sealed partial class ScanCommandTests {
   }
 
   [Test]
+  public async Task InvalidSubnetScanRate_ReturnsSpecValidationError() {
+    var dir = Directory.CreateTempSubdirectory( "drift-test-" );
+    try {
+      var specPath = Path.Combine( dir.FullName, "invalid.spec.yaml" );
+      await File.WriteAllTextAsync(
+        specPath,
+        """
+        version: v1-preview
+        network:
+          subnets:
+            - address: 198.18.0.0/16
+              pings_per_second: 0
+        """
+      );
+      var serviceConfig = ConfigureServices( [DefaultInterface], [] );
+
+      var (exitCode, output, error) = await DriftTestCli.InvokeAsync( $"scan {specPath}", serviceConfig );
+
+      using ( Assert.EnterMultipleScope() ) {
+        Assert.That( exitCode, Is.EqualTo( ExitCodes.SpecValidationError ) );
+        Assert.That( output.ToString() + error, Does.Contain( "Network spec could not be loaded" ) );
+        Assert.That( output.ToString() + error, Does.Not.Contain( "   at " ) );
+      }
+    }
+    finally {
+      dir.Delete( recursive: true );
+    }
+  }
+
+  [Test]
   public async Task WithSpec_DeclaredSubnetNotOnLocalInterface_Warns() {
     var inventory = new Inventory {
       Network = new Network { Subnets = [new DeclaredSubnet { Address = "192.168.10.0/24" }] }
@@ -283,6 +313,62 @@ internal sealed partial class ScanCommandTests {
           "Declared subnet 192.168.10.0/24 is not directly attached; scanning via routing (MAC addresses unavailable)."
         )
       );
+    }
+  }
+
+  [Test]
+  public async Task LocalScan_UsesDeclaredSubnetRateForAnAutomaticallyDiscoveredSubnet() {
+    var rateLimitedCidr = new CidrBlock( "198.18.0.0/16" );
+    var inventory = new Inventory {
+      Network = new Network {
+        Subnets = [new DeclaredSubnet { Address = rateLimitedCidr.ToString(), PingsPerSecond = 500 }]
+      }
+    };
+    var recording = new RateRecordingOrchestrator();
+    var configure = ConfigureServices(
+      [
+        DefaultInterface,
+        new NetworkInterface {
+          Description = "container", OperationalStatus = OperationalStatus.Up, UnicastAddress = rateLimitedCidr
+        }
+      ],
+      [],
+      inventory
+    );
+
+    var (exitCode, output, _) = await DriftTestCli.InvokeAsync( $"scan {SpecName}", services => {
+      configure( services );
+      services.Replace( ServiceDescriptor.Scoped<IScanOrchestrator>( _ => recording ) );
+    } );
+
+    using ( Assert.EnterMultipleScope() ) {
+      Assert.That( exitCode, Is.EqualTo( ExitCodes.Success ) );
+      Assert.That( recording.Options!.Cidrs, Has.Count.EqualTo( 2 ) );
+      Assert.That( recording.Options.GetPingsPerSecond( rateLimitedCidr ), Is.EqualTo( 500 ) );
+      Assert.That( recording.Options.GetPingsPerSecond( DefaultInterface.UnicastAddress!.Value ), Is.EqualTo( 50 ) );
+      Assert.That( output.ToString(), Does.Contain( "00:02:11.0680000" ) );
+    }
+  }
+
+  private sealed class RateRecordingOrchestrator : IScanOrchestrator {
+    public event EventHandler<NetworkScanResult>? ResultUpdated;
+
+    public NetworkScanOptions? Options {
+      get;
+      private set;
+    }
+
+    public Task<NetworkScanResult> ScanAsync(
+      NetworkScanOptions options,
+      Microsoft.Extensions.Logging.ILogger logger,
+      CancellationToken cancellationToken
+    ) {
+      Options = options;
+      var result = new NetworkScanResult {
+        Metadata = new Metadata { StartedAt = default }, Status = ScanResultStatus.Success
+      };
+      ResultUpdated?.Invoke( this, result );
+      return Task.FromResult( result );
     }
   }
 

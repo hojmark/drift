@@ -30,6 +30,12 @@ public record DeclaredSubnet {
     set;
   } = true;
 
+  /// <summary>Gets or sets the scan rate for this subnet.</summary>
+  public uint? PingsPerSecond {
+    get;
+    set;
+  }
+
   // TODO should be strongly typed i.e. DeviceId
   // Really needed? Can tell subnet from ip, but of course, if that's wrong...
   /*public List<string>? Devices {

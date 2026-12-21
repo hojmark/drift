@@ -7,27 +7,32 @@ using Spectre.Console;
 
 namespace Drift.Cli.Commands.Scan.Rendering;
 
-internal sealed class JsonScanRenderer( IJsonOutput output ) : IRenderer<List<Subnet>> {
-  public void Render( List<Subnet> subnets ) {
+internal sealed class JsonScanRenderer( IJsonOutput output ) : IRenderer<List<ScanGroup>> {
+  public void Render( List<ScanGroup> groups ) {
     var result = new JsonScanOutput(
-      subnets.Select( subnet => new JsonSubnet(
-          subnet.Cidr.ToString(),
-          subnet.Devices.Count,
-          subnet.Devices.Select( device => new JsonDevice(
-              device.Ip.WithoutMarkup,
-              device.Mac.WithoutMarkup,
-              Markup.Remove( device.State.Text )
-            )
-          ).ToArray()
-        )
-      ).ToArray()
+      groups.OfType<SubnetGroup>().Select( subnet => new JsonSubnet(
+        subnet.Cidr.ToString(),
+        subnet.Devices.Count,
+        subnet.Devices.Select( ToJsonDevice ).ToArray()
+      ) ).ToArray(),
+      groups.OfType<NotFoundGroup>().FirstOrDefault()?.Devices.Select( ToJsonDevice ).ToArray()
     );
 
     output.WriteLine( JsonSerializer.Serialize( result, JsonScanJsonSerializerContext.Default.JsonScanOutput ) );
   }
+
+  private static JsonDevice ToJsonDevice( Device device ) => new(
+    device.Ip.WithoutMarkup,
+    device.Mac.WithoutMarkup,
+    Markup.Remove( device.State.Text )
+  );
 }
 
-internal sealed record JsonScanOutput( JsonSubnet[] Subnets );
+internal sealed record JsonScanOutput(
+  JsonSubnet[] Subnets,
+  [property: JsonIgnore( Condition = JsonIgnoreCondition.WhenWritingNull )]
+  JsonDevice[]? NotFound
+);
 
 internal sealed record JsonSubnet( string Cidr, int DeviceCount, JsonDevice[] Devices );
 

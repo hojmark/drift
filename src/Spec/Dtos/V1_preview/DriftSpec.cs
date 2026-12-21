@@ -1,3 +1,4 @@
+using Drift.Domain.Scan;
 using Drift.Spec.Dtos.V1_preview.Mappers;
 using Json.Schema.Generation;
 
@@ -86,6 +87,14 @@ public record Subnet {
   }
 
   public bool? Enabled {
+    get;
+    set;
+  }
+
+  [Minimum( 1 )]
+  [Maximum( NetworkScanOptions.MaxSubnetPingsPerSecond )]
+  // TODO [Default( 50 )]
+  public int? PingsPerSecond {
     get;
     set;
   }

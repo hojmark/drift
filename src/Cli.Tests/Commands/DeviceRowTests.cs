@@ -1,3 +1,4 @@
+using Drift.Cli.Commands.Scan.Interactive;
 using Drift.Cli.Commands.Scan.Interactive.Ui;
 using Drift.Cli.Commands.Scan.Models;
 using Drift.Cli.Presentation.Rendering;
@@ -83,7 +84,8 @@ internal sealed class DeviceRowTests {
     } );
     console.Profile.Width = width;
     console.Profile.Height = 15;
-    var layout = new ScanLayout( new NetworkId( "test" ), console ) { ShowLogs = showLog };
+    var layout =
+      new ScanLayout( new NetworkId( "test" ), "local", EnvironmentStatus.Local, console ) { ShowLogs = showLog };
     var groups = new List<ScanGroup> {
       new SubnetGroup {
         Cidr = new CidrBlock( "192.0.2.0/24" ),

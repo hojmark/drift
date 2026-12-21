@@ -22,7 +22,7 @@ internal sealed class EnvironmentTargetProvider(
       throw new InvalidOperationException( $"Active environment '{settings.ActiveEnvironment}' does not exist." );
     }
 
-    return EnvironmentTarget.ForServer( NormalizeAddress( environment.Address ) );
+    return EnvironmentTarget.ForServer( settings.ActiveEnvironment, NormalizeAddress( environment.Address ) );
   }
 
   internal static Uri NormalizeAddress( string address ) {

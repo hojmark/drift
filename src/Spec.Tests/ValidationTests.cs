@@ -6,7 +6,9 @@ namespace Drift.Spec.Tests;
 
 internal sealed class ValidationTests {
   [TestCase( 0, false )]
+#pragma warning disable SA1021
   [TestCase( -1, false )]
+#pragma warning restore SA1021
   [TestCase( 1, true )]
   [TestCase( 500, true )]
   [TestCase( 1000, true )]

@@ -98,7 +98,9 @@ internal sealed class FpingScanProgressTests {
       _ => Task.FromResult<string?>( null )
     );
     var progress = FpingScanResultMapper.CreateProgress(
-      new CidrBlock( "192.0.2.0/30" ), state.RefreshAndCapture( ArpTable.Empty ), DateTime.UnixEpoch,
+      new CidrBlock( "192.0.2.0/30" ),
+      state.RefreshAndCapture( ArpTable.Empty ),
+      DateTime.UnixEpoch,
       new Percentage( 50 )
     );
 
@@ -172,8 +174,10 @@ internal sealed class FpingScanProgressTests {
       Assert.That( first.Devices, Has.Length.EqualTo( 1 ) );
       Assert.That( first.DiscoveryAttempts, Is.EquivalentTo( [new IpV4Address( firstIp )] ) );
       Assert.That( second.Devices, Has.Length.EqualTo( 2 ) );
-      Assert.That( second.DiscoveryAttempts,
-        Is.EquivalentTo( [new IpV4Address( firstIp ), new IpV4Address( secondIp )] ) );
+      Assert.That(
+        second.DiscoveryAttempts,
+        Is.EquivalentTo( [new IpV4Address( firstIp ), new IpV4Address( secondIp )] )
+      );
     }
   }
 

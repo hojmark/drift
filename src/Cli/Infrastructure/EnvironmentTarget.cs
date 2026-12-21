@@ -1,3 +1,5 @@
+using Drift.Cli.Abstractions;
+
 namespace Drift.Cli.Infrastructure;
 
 internal enum EnvironmentTargetKind {
@@ -6,9 +8,14 @@ internal enum EnvironmentTargetKind {
 }
 
 internal sealed record EnvironmentTarget {
-  private EnvironmentTarget( EnvironmentTargetKind kind, Uri? serverAddress ) {
+  private EnvironmentTarget( string name, EnvironmentTargetKind kind, Uri? serverAddress ) {
+    Name = name;
     Kind = kind;
     ServerAddress = serverAddress;
+  }
+
+  public string Name {
+    get;
   }
 
   public EnvironmentTargetKind Kind {
@@ -21,9 +28,9 @@ internal sealed record EnvironmentTarget {
 
   public static EnvironmentTarget Local {
     get;
-  } = new(EnvironmentTargetKind.Local, null);
+  } = new(BuiltInEnvironmentNames.Local, EnvironmentTargetKind.Local, null);
 
-  public static EnvironmentTarget ForServer( Uri address ) {
-    return new EnvironmentTarget( EnvironmentTargetKind.Server, address );
+  public static EnvironmentTarget ForServer( string name, Uri address ) {
+    return new EnvironmentTarget( name, EnvironmentTargetKind.Server, address );
   }
 }

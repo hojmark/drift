@@ -25,16 +25,40 @@ internal sealed partial class ScanCommandTests {
     }
   }
 
-  [Test]
-  public async Task ServerScan_WithoutExplicitSpec_DoesNotWarn() {
+  [TestCase( "scan" )]
+  [TestCase( "scan -o log" )]
+  public async Task ServerScan_WithoutExplicitSpec_DoesNotWarn( string command ) {
     await using var harness = await AgentTestHarness.CreateAsync( Topologies.SingleAgentEmptyResults() );
 
-    var result = await harness.RunCliAsync( "scan" );
+    var result = await harness.RunCliAsync( command );
 
     using ( Assert.EnterMultipleScope() ) {
       Assert.That( result.ScanExitCode, Is.EqualTo( ExitCodes.Success ) );
       Assert.That( result.CombinedOutput, Does.Not.Contain( "The supplied spec file is ignored" ) );
+      Assert.That( result.CombinedOutput, Does.Not.Contain( "Environment: test-server" ) );
     }
+  }
+
+  [Test]
+  public async Task ServerScan_JsonOutputRemainsValid() {
+    await using var harness = await AgentTestHarness.CreateAsync( Topologies.SingleAgentEmptyResults() );
+
+    var result = await harness.RunCliAsync( "scan -o json" );
+
+    Assert.That( result.ScanExitCode, Is.EqualTo( ExitCodes.Success ) );
+    Assert.DoesNotThrow( () => JsonDocument.Parse( result.ScanOutput ).Dispose() );
+  }
+
+  [Test]
+  public async Task ServerScan_Verbose_ShowsExistingEnvironmentHeaderOnce() {
+    await using var harness = await AgentTestHarness.CreateAsync( Topologies.SingleAgentEmptyResults() );
+
+    var result = await harness.RunCliAsync( "scan -v" );
+
+    Assert.That( result.ScanExitCode, Is.EqualTo( ExitCodes.Success ) );
+    Assert.That(
+      result.ScanOutput.Split( "Environment: test-server", StringSplitOptions.None ), Has.Length.EqualTo( 2 )
+    );
   }
 
   [Test]

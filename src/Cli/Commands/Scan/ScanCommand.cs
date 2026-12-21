@@ -103,7 +103,9 @@ internal sealed class ScanCommandHandler(
     var resolvedSubnets = await ResolveLocalSubnetsAsync( inventory );
     var scanRequest = BuildScanRequest( resolvedSubnets, inventory.Network.Subnets );
     PrintScanSummary( resolvedSubnets, scanRequest );
-    var exitCode = await StartUiAsync( parameters, inventory, localScanOrchestrator, scanRequest, cancellationToken );
+    var exitCode = await StartUiAsync(
+      parameters, inventory, target.Name, localScanOrchestrator, scanRequest, null, cancellationToken
+    );
 
     output.Log.LogDebug( "scan command completed" );
     return exitCode;
@@ -127,7 +129,15 @@ internal sealed class ScanCommandHandler(
     var inventory = new Inventory { Network = spec };
     var scanRequest = new NetworkScanOptions();
 
-    var exitCode = await StartUiAsync( parameters, inventory, scanOrchestrator, scanRequest, cancellationToken );
+    var exitCode = await StartUiAsync(
+      parameters,
+      inventory,
+      target.Name,
+      scanOrchestrator,
+      scanRequest,
+      new CoordinatorStatusMonitor( client.GetStatusAsync ),
+      cancellationToken
+    );
 
     output.Log.LogDebug( "scan command completed" );
     return exitCode;
@@ -221,14 +231,18 @@ internal sealed class ScanCommandHandler(
   private async Task<int> StartUiAsync(
     ScanParameters parameters,
     Inventory inventory,
+    string environmentName,
     IScanOrchestrator scanOrchestrator,
     NetworkScanOptions scanRequest,
+    CoordinatorStatusMonitor? statusMonitor,
     CancellationToken cancellationToken
   ) {
     if ( parameters.Interactive ) {
       await using var ui = new InteractiveUi(
         output,
         inventory.Network,
+        environmentName,
+        statusMonitor,
         scanOrchestrator,
         scanRequest,
         new DefaultKeyMap(),

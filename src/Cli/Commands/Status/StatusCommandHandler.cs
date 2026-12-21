@@ -4,6 +4,7 @@ using Drift.Cli.Commands.Common.Commands;
 using Drift.Cli.Infrastructure;
 using Drift.Cli.Presentation.Console.Logging;
 using Drift.Cli.Presentation.Console.Managers.Abstractions;
+using Drift.Cli.Presentation.Rendering;
 using Drift.Cli.Settings.V1_preview;
 using Drift.Cli.Settings.V1_preview.Environments;
 using Drift.Cli.SpecFile;
@@ -253,12 +254,7 @@ internal sealed class StatusCommandHandler(
 
   private static string FormatStatus( string status ) {
     var escapedStatus = Escape( status.ToLowerInvariant() );
-    return status switch {
-      "Connected" or "Ready" => $"[green]{escapedStatus}[/]",
-      "Unavailable" or "Failed" => $"[red]{escapedStatus}[/]",
-      "Local scanning" => $"[cyan]{escapedStatus}[/]",
-      _ => $"[yellow]{escapedStatus}[/]"
-    };
+    return $"[{StatusColors.For( status )}]{escapedStatus}[/]";
   }
 
   private static string FormatStatus( AgentConnectionStatus status ) => FormatStatus( status.ToString() );

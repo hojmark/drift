@@ -19,10 +19,12 @@ internal class InteractiveUi : IAsyncDisposable {
   internal const bool FakeData = false;
 
   private const int ScrollAmount = 1;
+  private static readonly Task NoStatusUpdates = Task.Delay( Timeout.InfiniteTimeSpan );
 
   private readonly IOutputManager _outputManager;
   private readonly Network? _network;
   private readonly IScanOrchestrator _scanOrchestrator;
+  private readonly CoordinatorStatusMonitor? _statusMonitor;
   private readonly ScanLayout _layout;
   private readonly IAnsiConsole _ansiConsole;
 
@@ -47,6 +49,8 @@ internal class InteractiveUi : IAsyncDisposable {
   public InteractiveUi(
     IOutputManager outputManager,
     Network? network,
+    string environmentName,
+    CoordinatorStatusMonitor? statusMonitor,
     IScanOrchestrator scanOrchestrator,
     NetworkScanOptions scanRequest,
     IKeyMap keyMap,
@@ -55,10 +59,12 @@ internal class InteractiveUi : IAsyncDisposable {
     IConsoleResizeWatcher consoleResizeWatcher
   ) {
     _scanOrchestrator = scanOrchestrator;
+    _statusMonitor = statusMonitor;
     _scanRequest = scanRequest;
     _keyMap = keyMap;
     _ansiConsole = outputManager.Normal.GetAnsiConsole();
-    _layout = new ScanLayout( network?.Id, _ansiConsole );
+    var status = statusMonitor is null ? EnvironmentStatus.Local : EnvironmentStatus.Checking;
+    _layout = new ScanLayout( network?.Id, environmentName, status, _ansiConsole );
     _outputManager = outputManager;
     _network = network;
     _consoleKeyWatcher = consoleKeyWatcher;
@@ -132,13 +138,23 @@ internal class InteractiveUi : IAsyncDisposable {
     _ = StartScanAsync();
     await _logWatcher.StartAsync( _running.Token );
 
+    await using var statusMonitor = _statusMonitor;
+    statusMonitor?.Start( _running.Token );
+    var statusUpdate = statusMonitor?.NextUpdateAsync( _running.Token );
+
     while ( !_running.IsCancellationRequested ) {
       var keyTask = _consoleKeyWatcher.WaitForKeyAsync();
       var resizeTask = _consoleResizeWatcher.WaitForResizeAsync();
       var logTask = _logUpdateSignal.Task;
       var scanTask = _scanUpdateSignal.Task;
+      var statusTask = statusUpdate ?? NoStatusUpdates;
 
-      await Task.WhenAny( keyTask, logTask, scanTask, resizeTask );
+      var completed = await Task.WhenAny( keyTask, resizeTask, logTask, scanTask, statusTask );
+
+      if ( completed == statusUpdate && !_running.IsCancellationRequested ) {
+        _layout.SetEnvironmentStatus( await statusUpdate );
+        statusUpdate = statusMonitor!.NextUpdateAsync( _running.Token );
+      }
 
       ProcessInput();
       await UpdateLayoutAsync();

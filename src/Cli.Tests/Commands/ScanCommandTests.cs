@@ -219,6 +219,16 @@ internal sealed partial class ScanCommandTests {
   }
 
   [Test]
+  public async Task LocalScan_DoesNotShowEnvironmentHeader() {
+    var serviceConfig = ConfigureServices( [DefaultInterface], [] );
+
+    var (exitCode, output, _) = await DriftTestCli.InvokeAsync( "scan", serviceConfig );
+
+    Assert.That( exitCode, Is.EqualTo( ExitCodes.Success ) );
+    Assert.That( output.ToString(), Does.Not.Contain( "Environment: local" ) );
+  }
+
+  [Test]
   public async Task NonExistingSpecOption() {
     // Arrange / Act
     var (exitCode, output, error) = await DriftTestCli.InvokeAsync( "scan blah_spec.yaml" );

@@ -9,7 +9,7 @@ internal enum UiAction {
   ScrollDownPage,
   MoveUp,
   MoveDown,
-  ToggleSubnet,
+  ToggleGroup,
   RestartScan,
   ToggleLog,
   ToggleDebug

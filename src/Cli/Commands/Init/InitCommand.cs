@@ -1,6 +1,6 @@
 using System.CommandLine;
 using Drift.Cli.Abstractions;
-using Drift.Cli.Commands.Common;
+using Drift.Cli.Commands.Common.Commands;
 using Drift.Cli.Commands.Init.Helpers;
 using Drift.Cli.Commands.Scan.NonInteractive;
 using Drift.Cli.Presentation.Console;
@@ -61,7 +61,7 @@ internal class InitCommand : CommandBase<InitParameters, InitCommandHandler> {
 
 internal class InitCommandHandler(
   IOutputManager output,
-  INetworkScanner scanner,
+  IScanOrchestrator scanOrchestrator,
   IInterfaceSubnetProvider interfaceSubnetProvider
 ) : ICommandHandler<InitParameters> {
   // TODO skip emojis in output if redirected?
@@ -87,15 +87,15 @@ internal class InitCommandHandler(
       return ExitCodes.GeneralError;
     }
 
-    var success = await Initialize( initOptions );
+    var exitCode = await Initialize( initOptions, cancellationToken );
 
-    if ( !success ) {
-      return ExitCodes.GeneralError;
+    if ( exitCode != ExitCodes.Success ) {
+      return exitCode;
     }
 
     if ( isInteractive ) {
       output.Normal.WriteLine();
-      output.Normal.WriteLineCTA( $"{Chars.Bulb} Next step: Run", $"drift scan {initOptions.Name}" );
+      output.Normal.WriteLineCTA( "Next step: Run", $"drift scan {initOptions.Name}" );
     }
 
     output.Log.LogDebug( "init command completed" );
@@ -170,29 +170,36 @@ internal class InitCommandHandler(
 
   private static string GetEnvPath( string name ) => Path.GetFullPath( $"{name}.env.yaml" );
 
-  private async Task<bool> Initialize( InitOptions options ) {
+  private async Task<int> Initialize( InitOptions options, CancellationToken cancellationToken ) {
     try {
       var specPath = GetSpecPath( options.Name );
       // var envPath = GetEnvPath( options.Name );
 
       if ( !ValidateSpecOverwrite( specPath, options.Overwrite ) ) {
-        return false;
+        return ExitCodes.GeneralError;
       }
 
-      var scanOptions = new NetworkScanOptions { Cidrs = interfaceSubnetProvider.Get().ToList() };
+      var scanOptions = new NetworkScanOptions {
+        Cidrs = ( await interfaceSubnetProvider.GetAsync() ).Select( subnet => subnet.Cidr ).ToList()
+      };
 
       LogSubnetDetails( scanOptions );
 
       if ( options.Discover ) {
-        var result = await PerformScanAsync( scanOptions );
+        var result = await PerformScanAsync( scanOptions, cancellationToken );
+        var scanExitCode = CheckDiscoveryResult( result, cancellationToken );
+        if ( scanExitCode != ExitCodes.Success ) {
+          return scanExitCode;
+        }
 
         output.Log.LogInformation( "Scan completed" );
         output.Log.LogDebug(
           "Found {Count} devices",
-          result.Subnets.Select( subnet => subnet.DiscoveredDevices.Count ).Sum()
+          result.Subnets.Select( subnet => subnet.DiscoveredDevices.Length ).Sum()
         );
         output.Log.LogInformation( "Writing spec: {SpecPath}", specPath );
 
+        cancellationToken.ThrowIfCancellationRequested();
         SpecFactory.CreateFromScan( result, specPath );
       }
       else {
@@ -201,12 +208,16 @@ internal class InitCommandHandler(
         output.Log.LogDebug( "No discovery, writing template spec" );
         output.Log.LogInformation( "Writing spec: {SpecPath}", specPath );
 
+        cancellationToken.ThrowIfCancellationRequested();
         SpecFactory.CreateFromTemplate( specPath );
       }
 
       LogSpecCreated( specPath );
 
-      return true;
+      return ExitCodes.Success;
+    }
+    catch ( OperationCanceledException ) when ( cancellationToken.IsCancellationRequested ) {
+      return ReportCancellation();
     }
     // TODO create generic catch for all commands
 #pragma warning disable S2139
@@ -219,11 +230,43 @@ internal class InitCommandHandler(
 #pragma warning restore S2139
   }
 
-  private async Task<NetworkScanResult> PerformScanAsync( NetworkScanOptions request ) {
+  private int CheckDiscoveryResult( NetworkScanResult result, CancellationToken cancellationToken ) {
+    if ( cancellationToken.IsCancellationRequested || result.Status == ScanResultStatus.Canceled ||
+         result.Subnets.Any( subnet => subnet.Status == ScanResultStatus.Canceled ) ) {
+      return ReportCancellation();
+    }
+
+    var failedSubnets = result.Subnets.Where( subnet => subnet.Status != ScanResultStatus.Success ).ToList();
+    if ( result.Status == ScanResultStatus.Success && failedSubnets.Count == 0 ) {
+      return ExitCodes.Success;
+    }
+
+    output.Normal.WriteLineError( "Discovery scan failed; spec was not written." );
+    output.Log.LogError( "Discovery scan failed; spec was not written" );
+
+    foreach ( var subnet in failedSubnets ) {
+      var message = subnet.ErrorMessage ?? $"Scan ended with status {subnet.Status}.";
+      output.Normal.WriteLineError( $"  {subnet.CidrBlock}: {message}" );
+      output.Log.LogError( "Subnet scan failed for {Cidr}: {ErrorMessage}", subnet.CidrBlock, message );
+    }
+
+    return ExitCodes.GeneralError;
+  }
+
+  private int ReportCancellation() {
+    output.Normal.WriteLineWarning( "Initialization canceled; spec was not written." );
+    output.Log.LogWarning( "Initialization canceled; spec was not written" );
+    return ExitCodes.Canceled;
+  }
+
+  private async Task<NetworkScanResult> PerformScanAsync(
+    NetworkScanOptions request,
+    CancellationToken cancellationToken
+  ) {
     if ( output.Is( OutputFormat.Normal ) ) {
       return await output.Normal.GetAnsiConsole().Status().StartAsync(
         "Scanning network ...",
-        async _ => await scanner.ScanAsync( request, output.GetLogger() )
+        async _ => await scanOrchestrator.ScanAsync( request, output.GetLogger(), cancellationToken )
       );
     }
 
@@ -241,11 +284,11 @@ internal class InitCommandHandler(
       }
 
       try {
-        scanner.ResultUpdated += LogProgress;
-        return await scanner.ScanAsync( request, output.GetLogger() );
+        scanOrchestrator.ResultUpdated += LogProgress;
+        return await scanOrchestrator.ScanAsync( request, output.GetLogger(), cancellationToken );
       }
       finally {
-        scanner.ResultUpdated -= LogProgress;
+        scanOrchestrator.ResultUpdated -= LogProgress;
       }
     }
 

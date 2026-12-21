@@ -5,10 +5,15 @@ using Spectre.Console.Rendering;
 
 namespace Drift.Cli.Commands.Scan.Interactive.Ui;
 
-internal class ScanLayout( NetworkId? networkId, IAnsiConsole console ) {
+internal class ScanLayout(
+  NetworkId? networkId,
+  string environmentName,
+  EnvironmentStatus environmentStatus,
+  IAnsiConsole console
+) {
   private readonly Layout _layout = new Layout( "Root" )
     .SplitRows(
-      new Layout( "Header", BuildHeader( networkId ) ) { Size = 1 },
+      new Layout( "Header", BuildHeader( networkId, environmentName, environmentStatus ) ) { Size = 1 },
       new Layout( "MainPanel" ).SplitColumns(
         new Layout( "ScanTree" ),
         new Layout( "Log" ) { IsVisible = false }
@@ -21,6 +26,10 @@ internal class ScanLayout( NetworkId? networkId, IAnsiConsole console ) {
   private List<Tree> _scanTrees = [];
 
   public IRenderable Renderable => _layout;
+
+  public void SetEnvironmentStatus( EnvironmentStatus status ) {
+    _layout["Header"].Update( BuildHeader( networkId, environmentName, status ) );
+  }
 
   public bool ShowLogs {
     get => _layout["Log"].IsVisible;
@@ -67,13 +76,16 @@ internal class ScanLayout( NetworkId? networkId, IAnsiConsole console ) {
     _layout["Log"].Update( new Panel( text ).Expand().Border( BoxBorder.Square ).Padding( 0, 0 ) );
   }
 
-  private static Markup BuildHeader( NetworkId? id ) {
-    // TODO update with actual path
-    return id == null
-      ? new Markup( "[yellow bold]unknown network[/]" )
-      : new Markup( $"[bold]{( InteractiveUi.FakeData ? "main-site" : id.Value )}[/] [green]{Chars.Checkmark}[/]" ) {
-        Justification = Justify.Left
-      };
+  private static IRenderable BuildHeader( NetworkId? id, string environmentName, EnvironmentStatus status ) {
+    var network = id == null
+      ? "[yellow bold]unknown network[/]"
+      : $"[bold]{Markup.Escape( InteractiveUi.FakeData ? "main-site" : id.Value )}[/] [green]{Chars.Checkmark}[/]";
+    var header = new Grid().Expand();
+    header.AddColumn( new GridColumn { Padding = new Padding( 0, 0, 1, 0 ), NoWrap = true } );
+    header.AddColumn( new GridColumn { Padding = new Padding( 0 ), Alignment = Justify.Right, NoWrap = true } );
+    var color = StatusColors.For( status.ToString() );
+    header.AddRow( new Markup( network ), new Markup( $"[{color} bold]{Markup.Escape( environmentName )}[/]" ) );
+    return header;
   }
 
   private static Layout BuildProgressBar( Percentage progress ) {
@@ -103,7 +115,9 @@ internal class ScanLayout( NetworkId? networkId, IAnsiConsole console ) {
     );
   }
 
-  private static Markup BuildFooter() {
+  private static Markup BuildFooter( /*int scroll, int maxScroll, int selectedIndex, List<UiSubnet> subnets */ ) {
+    const string keyColor = "bold";
+
     var keyActions = new Dictionary<string, string> {
       { "q", "quit" },
       { "r", "restart" },
@@ -118,7 +132,7 @@ internal class ScanLayout( NetworkId? networkId, IAnsiConsole console ) {
     var footerParts = new List<string>();
 
     foreach ( var kvp in keyActions ) {
-      footerParts.Add( $"[bold]{kvp.Key}[/] {kvp.Value}" );
+      footerParts.Add( $"[{keyColor}]{kvp.Key}[/] {kvp.Value}" );
     }
 
     // footerParts.Add( $"[grey]Scroll: {scroll}/{maxScroll}[/]" );

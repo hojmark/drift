@@ -18,7 +18,7 @@ internal static class NetworkScanOptionsExtensions {
     }
 
     double hostCount = IpNetworkUtils.GetIpRangeCount( cidr );
-    double totalSeconds = hostCount / scanRequest.PingsPerSecond;
+    double totalSeconds = hostCount / scanRequest.GetPingsPerSecond( cidr );
     return TimeSpan.FromSeconds( totalSeconds );
   }
 }

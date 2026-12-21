@@ -19,10 +19,12 @@ internal class InteractiveUi : IAsyncDisposable {
   internal const bool FakeData = false;
 
   private const int ScrollAmount = 1;
+  private static readonly Task NoStatusUpdates = Task.Delay( Timeout.InfiniteTimeSpan );
 
   private readonly IOutputManager _outputManager;
   private readonly Network? _network;
-  private readonly INetworkScanner _scanner;
+  private readonly IScanOrchestrator _scanOrchestrator;
+  private readonly CoordinatorStatusMonitor? _statusMonitor;
   private readonly ScanLayout _layout;
   private readonly IAnsiConsole _ansiConsole;
 
@@ -32,7 +34,7 @@ internal class InteractiveUi : IAsyncDisposable {
   private readonly IConsoleKeyWatcher _consoleKeyWatcher;
   private readonly IConsoleResizeWatcher _consoleResizeWatcher;
 
-  private readonly List<Subnet> _subnets = [];
+  private readonly List<ScanGroup> _scanGroups = [];
   private readonly NetworkScanOptions _scanRequest;
   private readonly IKeyMap _keyMap;
 
@@ -47,33 +49,37 @@ internal class InteractiveUi : IAsyncDisposable {
   public InteractiveUi(
     IOutputManager outputManager,
     Network? network,
-    INetworkScanner scanner,
+    string environmentName,
+    CoordinatorStatusMonitor? statusMonitor,
+    IScanOrchestrator scanOrchestrator,
     NetworkScanOptions scanRequest,
     IKeyMap keyMap,
     bool initialLogExpansion,
     IConsoleKeyWatcher consoleKeyWatcher,
     IConsoleResizeWatcher consoleResizeWatcher
   ) {
-    _scanner = scanner;
+    _scanOrchestrator = scanOrchestrator;
+    _statusMonitor = statusMonitor;
     _scanRequest = scanRequest;
     _keyMap = keyMap;
     _ansiConsole = outputManager.Normal.GetAnsiConsole();
-    _layout = new ScanLayout( network?.Id, _ansiConsole );
+    var status = statusMonitor is null ? EnvironmentStatus.Local : EnvironmentStatus.Checking;
+    _layout = new ScanLayout( network?.Id, environmentName, status, _ansiConsole );
     _outputManager = outputManager;
     _network = network;
     _consoleKeyWatcher = consoleKeyWatcher;
     _consoleResizeWatcher = consoleResizeWatcher;
-    _scanner.ResultUpdated += OnScanResultUpdated;
+    _scanOrchestrator.ResultUpdated += OnScanResultUpdated;
 
     _logWatcher = new LogWatcher( _outputManager );
     _logWatcher.LogUpdated += OnLogUpdated;
 
-    SubnetView = new SubnetView( () => _layout.AvailableRows );
+    ScanGroupView = new ScanGroupView( () => _layout.AvailableRows );
     _logView = new LogView( () => _layout.AvailableRows );
     _layout.ShowLogs = initialLogExpansion;
   }
 
-  private SubnetView SubnetView {
+  private ScanGroupView ScanGroupView {
     get;
     set;
   }
@@ -97,7 +103,7 @@ internal class InteractiveUi : IAsyncDisposable {
   }
 
   public async ValueTask DisposeAsync() {
-    _scanner.ResultUpdated -= OnScanResultUpdated;
+    _scanOrchestrator.ResultUpdated -= OnScanResultUpdated;
     _running.Dispose();
     _logWatcher.LogUpdated -= OnLogUpdated;
   }
@@ -111,7 +117,7 @@ internal class InteractiveUi : IAsyncDisposable {
   }
 
   private Task<NetworkScanResult> StartScanAsync() {
-    return _scanner.ScanAsync( _scanRequest, _outputManager.GetLogger(), _running.Token );
+    return _scanOrchestrator.ScanAsync( _scanRequest, _outputManager.GetLogger(), _running.Token );
   }
 
   private void Cancel() {
@@ -121,6 +127,10 @@ internal class InteractiveUi : IAsyncDisposable {
   }
 
   private async Task RunLoopAsync( Action render ) {
+    if ( _running.IsCancellationRequested ) {
+      return;
+    }
+
     await UpdateLayoutAsync();
     render();
 
@@ -128,13 +138,23 @@ internal class InteractiveUi : IAsyncDisposable {
     _ = StartScanAsync();
     await _logWatcher.StartAsync( _running.Token );
 
+    await using var statusMonitor = _statusMonitor;
+    statusMonitor?.Start( _running.Token );
+    var statusUpdate = statusMonitor?.NextUpdateAsync( _running.Token );
+
     while ( !_running.IsCancellationRequested ) {
       var keyTask = _consoleKeyWatcher.WaitForKeyAsync();
       var resizeTask = _consoleResizeWatcher.WaitForResizeAsync();
       var logTask = _logUpdateSignal.Task;
       var scanTask = _scanUpdateSignal.Task;
+      var statusTask = statusUpdate ?? NoStatusUpdates;
 
-      await Task.WhenAny( keyTask, logTask, scanTask, resizeTask );
+      var completed = await Task.WhenAny( keyTask, resizeTask, logTask, scanTask, statusTask );
+
+      if ( completed == statusUpdate && !_running.IsCancellationRequested ) {
+        _layout.SetEnvironmentStatus( await statusUpdate );
+        statusUpdate = statusMonitor!.NextUpdateAsync( _running.Token );
+      }
 
       ProcessInput();
       await UpdateLayoutAsync();
@@ -149,10 +169,10 @@ internal class InteractiveUi : IAsyncDisposable {
   }
 
   private Task UpdateLayoutAsync() {
-    SubnetView.Subnets = _subnets;
-    _layout.SetDebug( SubnetView.DebugData );
+    ScanGroupView.Groups = _scanGroups;
+    _layout.SetDebug( ScanGroupView.DebugData );
     _layout.SetLog( _logView );
-    _layout.SetScanTree( SubnetView );
+    _layout.SetScanTree( ScanGroupView );
     _layout.SetProgress( _progress );
     return Task.CompletedTask;
   }
@@ -163,34 +183,34 @@ internal class InteractiveUi : IAsyncDisposable {
         _running.Cancel();
         break;
       case UiAction.ScrollUp:
-        SubnetView.ScrollOffset -= ScrollAmount;
+        ScanGroupView.ScrollOffset -= ScrollAmount;
         // TODO should be separately scrollable
         _logView.ScrollOffset -= ScrollAmount;
         break;
       case UiAction.ScrollDown:
-        SubnetView.ScrollOffset += ScrollAmount;
+        ScanGroupView.ScrollOffset += ScrollAmount;
         // TODO should be separately scrollable
         _logView.ScrollOffset += ScrollAmount;
         break;
       case UiAction.ScrollUpPage:
-        SubnetView.ScrollOffset -= (int) _layout.AvailableRows;
+        ScanGroupView.ScrollOffset -= (int) _layout.AvailableRows;
         _logView.ScrollOffset -= (int) _layout.AvailableRows;
         break;
       case UiAction.ScrollDownPage:
-        SubnetView.ScrollOffset += (int) _layout.AvailableRows;
+        ScanGroupView.ScrollOffset += (int) _layout.AvailableRows;
         _logView.ScrollOffset += (int) _layout.AvailableRows;
         break;
       case UiAction.MoveUp:
-        SubnetView.SelectPrevious();
+        ScanGroupView.SelectPrevious();
         break;
       case UiAction.MoveDown:
-        SubnetView.SelectNext();
+        ScanGroupView.SelectNext();
         break;
-      case UiAction.ToggleSubnet:
-        SubnetView.ToggleSelected();
+      case UiAction.ToggleGroup:
+        ScanGroupView.ToggleSelected();
         break;
       case UiAction.RestartScan:
-        _subnets.Clear();
+        _scanGroups.Clear();
         StartScanAsync();
         break;
       case UiAction.ToggleLog:
@@ -207,24 +227,24 @@ internal class InteractiveUi : IAsyncDisposable {
 
   private void OnScanResultUpdated( object? sender, NetworkScanResult scanResult ) {
     try {
-      lock ( _subnets ) {
+      lock ( _scanGroups ) {
         _progress = scanResult.Progress;
 
-        var subnets = NetworkScanResultProcessor.Process( scanResult, _network );
+        var groups = NetworkScanResultProcessor.Process( scanResult, _network );
 
-        var existing = _subnets.ToDictionary( s => s.Cidr );
-        var updated = new List<Subnet>();
+        var existing = _scanGroups.ToDictionary( group => group.Key );
+        var updated = new List<ScanGroup>();
 
-        foreach ( var subnet in subnets ) {
-          if ( existing.TryGetValue( subnet.Cidr, out var existingSubnet ) ) {
-            subnet.IsExpanded = existingSubnet.IsExpanded;
+        foreach ( var group in groups ) {
+          if ( existing.TryGetValue( group.Key, out var existingGroup ) ) {
+            group.IsExpanded = existingGroup.IsExpanded;
           }
 
-          updated.Add( subnet );
+          updated.Add( group );
         }
 
-        _subnets.Clear();
-        _subnets.AddRange( updated );
+        _scanGroups.Clear();
+        _scanGroups.AddRange( updated );
         _scanUpdateSignal.TrySetResult();
         _scanUpdateSignal = new TaskCompletionSource( TaskCreationOptions.RunContinuationsAsynchronously );
       }

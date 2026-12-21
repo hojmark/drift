@@ -32,26 +32,37 @@
   A network resource representing a segment of the network, defined using CIDR notation (e.g., `192.168.1.0/24`).
 
 - **[Device ID](#device-id)**  
-  One or more addresses (MAC, IPv4, IPv6, and/or hostname) that together serve as a unique identifier for a network
+  One or more addresses (MAC, IPv4, and/or hostname) that together serve as a unique identifier for a network
   device.
+
+- **Agent**  
+  A Drift instance in agent mode (`drift agent start`) that reports network state to a Drift server.
+  Agents help ensure full network visibility by uncovering state that's only observable when scanning from specific
+  subnets.
+
+- **Server / Coordinator**  
+  A Drift instance in server mode (`drift server start`) that hosts the control API and coordinates enrolled agents.
+  The codebase refers to the server role as the coordinator.
 
 ## Concepts
 
 ### Device ID
 
-A **device ID** may consist of one or more addresses, such as MAC, IPv4, IPv6, and/or hostname.
+A **device ID** may consist of one or more MAC, IPv4, and/or hostname addresses. IPv6 device addresses are not supported
+in the current spec.
 
 A *discovered* device (on the network) will only match a *declared* device (in the spec) if the device ID matches.
 
-In the spec, you can mark one or more addresses with `is_id: true` (or leave it unspecified, which will default to
-`true`) to indicate which should contribute to the device ID. Addresses marked with `is_id: false` are treated as
-metadata and do not affect how the device is identified or matched.
+In the spec, addresses under `addresses` contribute to the device ID; addresses under `info` are metadata and do not
+affect matching. A discovered device matches when there is at least one common identifying address type and the values
+for all common types match.
 
 ## Installation Options
 
 ### Manual
 
-Download the binary from the [Releases page](https://github.com/hojmark/drift/releases?q=prerelease%3Afalse) and move it to your preferred
+Download the binary from the [Releases page](https://github.com/hojmark/drift/releases?q=prerelease%3Afalse) and move it
+to your preferred
 location.
 
 ### Linux script (`install.sh`)
@@ -82,6 +93,7 @@ Arguments, options and environment variables for `install.sh`:
 ### Windows script (`install.ps1`)
 
 Use the PowerShell installation script to download and install Drift on Windows.
+PowerShell 7 (`pwsh`) or later is required. Windows PowerShell 5.1 is not supported.
 
 Named parameters and environment variables for `install.ps1`:
 
@@ -128,12 +140,23 @@ cat main-site.spec.yaml | docker run --rm --network host docker.io/hojmark/drift
 Agent mode:
 
 ```sh
- docker run 
-  --network host
+docker run --rm \
+  --network host \
   --name drift-agent \
-  -p 45454:45454 \
-  localhost:5000/drift agent start
+  localhost:5000/drift:dev agent start
 ```
+
+Server mode:
+
+```sh
+docker run --rm \
+  --network host \
+  --name drift-server \
+  localhost:5000/drift:dev server start
+```
+
+Both the agent and server command use host networking. If run on the same host, the default agent and server gRPC ports
+both use `51515`; change a port or start the server with `--no-agent-port`.
 
 ### Package Manager
 
@@ -156,3 +179,45 @@ A Drift spec is a declarative definition of the desired state of network resourc
 ```yaml
 TODO
 ```
+
+### Distributed scanning (preview)
+
+> [!WARNING]
+> WIP
+
+Install Drift and start the server and any number of agents (leave them all running):
+
+```bash
+# Host 1
+drift server start
+
+# Host 2
+drift agent start
+```
+
+Create `distributed.spec.yaml` on the machine running the CLI, replacing the subnet with the agent's actual directly
+attached private IPv4 subnet and the address with an address reachable from the server:
+
+```yaml
+version: v1-preview
+network:
+  subnets:
+    - address: 192.168.10.0/24
+  devices: [ ]
+agents:
+  - id: agent_branch
+    address: http://192.168.10.2:51515
+```
+
+Point the CLI at the server's control API, apply the spec, enroll the declared agent, and scan:
+
+```bash
+drift env add branch http://COORDINATOR_HOST:51510
+drift env use branch
+drift spec apply distributed.spec.yaml
+drift enrollment add agent_branch
+drift status
+drift scan -i
+```
+
+The default HTTP/gRPC endpoints have no authentication or TLS; restrict access to a trusted network.

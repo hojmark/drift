@@ -79,8 +79,9 @@ public static class ObjectDiffEngine {
 
     var type = original.GetType();
 
-    // Value types (primitives like int and bool, as well as structs and enums; string is treated like a value type for convenience, though it is technically a reference type
-    if ( type.IsValueType || type == typeof(string) ) {
+    // Value types (including primitives, structs, and enums) and strings are treated as scalars,
+    // except enumerable value types (e.g. ImmutableArray<T>), which are compared as collections.
+    if ( ( type.IsValueType && !typeof(IEnumerable).IsAssignableFrom( type ) ) || type == typeof(string) ) {
       if ( Equals( original, updated ) ) {
         // TODO add unchanged?
         return diffs;

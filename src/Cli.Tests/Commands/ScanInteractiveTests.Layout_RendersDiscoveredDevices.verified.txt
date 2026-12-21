@@ -1,8 +1,8 @@
-test-network ✓                                                                            
+test-network ✓                                                                       local
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
 │▾ 192.168.0.0/24 (2 devices)                                                            │
-│├── 192.168.0.10  n/a    Unknown                                                        │
-│└── 192.168.0.20  n/a    Unknown                                                        │
+│├── 192.168.0.10  n/a    Online (unknown device)                                        │
+│└── 192.168.0.20  n/a    Online (unknown device)                                        │
 │                                                                                        │
 │                                                                                        │
 │                                                                                        │

@@ -6,9 +6,9 @@ using Spectre.Console;
 
 namespace Drift.Cli.Commands.Scan.Rendering;
 
-internal class NormalScanRenderer( INormalOutput console ) : IRenderer<List<Subnet>> {
-  public void Render( List<Subnet> subnets ) {
-    var trees = TreeRenderer.Render( subnets, null, 100000, 0, showAccordionSymbols: false );
+internal class NormalScanRenderer( INormalOutput console ) : IRenderer<List<ScanGroup>> {
+  public void Render( List<ScanGroup> groups ) {
+    var trees = TreeRenderer.Render( groups, null, 100000, 0, showAccordionSymbols: false );
     foreach ( var tree in trees ) {
       console.GetAnsiConsole().Write( tree );
       console.GetAnsiConsole().WriteLine();

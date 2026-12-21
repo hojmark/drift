@@ -6,19 +6,19 @@ using Microsoft.Extensions.Logging;
 
 namespace Drift.Cli.Commands.Scan.Rendering;
 
-internal class LogScanRenderer( ILogOutput log ) : IRenderer<List<Subnet>> {
-  public void Render( List<Subnet> subnets ) {
-    foreach ( var subnet in subnets ) {
-      var conformant = subnet.Devices.All( d => d.State.State.IsConformant() );
+internal class LogScanRenderer( ILogOutput log ) : IRenderer<List<ScanGroup>> {
+  public void Render( List<ScanGroup> groups ) {
+    foreach ( var group in groups ) {
+      var conformant = group.Devices.All( d => d.State.State.IsConformant() );
 
       log.Log(
         conformant ? LogLevel.Information : LogLevel.Warning,
-        "Subnet {Cidr} conforms to spec: {Conformant}",
-        subnet.Cidr,
+        "{Group} conforms to spec: {Conformant}",
+        group is NotFoundGroup ? group.Name : $"Subnet {group.Name}",
         conformant
       );
 
-      foreach ( var device in subnet.Devices ) {
+      foreach ( var device in group.Devices ) {
         log.LogWarning( "Device" );
         log.Log(
           device.State.State.IsConformant() ? LogLevel.Information : LogLevel.Warning,

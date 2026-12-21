@@ -1,22 +1,15 @@
-using System;
-using System.Collections.Concurrent;
-using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Diagnostics;
-using System.Linq;
 using System.Net;
-using System.Threading;
 using System.Threading.RateLimiting;
-using System.Threading.Tasks;
-using Drift.Domain;
-using Drift.Domain.Device.Addresses;
-using Drift.Domain.Device.Discovered;
 using Drift.Domain.Scan;
 using Drift.Scanning.Arp;
 using Microsoft.Extensions.Logging;
 
 namespace Drift.Scanning.Scanners;
 
+/// <summary>
+/// Basic subnet scanner that uses the platform provided ping-command.
+/// Inefficient, but "ping" is usually available on all platforms.
+/// </summary>
 internal abstract class PingSubnetScannerBase : ISubnetScanner {
   public event EventHandler<SubnetScanResult>? ResultUpdated;
 
@@ -25,7 +18,6 @@ internal abstract class PingSubnetScannerBase : ISubnetScanner {
     ILogger logger,
     CancellationToken cancellationToken = default
   ) {
-    var pingReplies = new ConcurrentBag<( IPAddress Ip, bool Success, string? Hostname)>();
     var cidr = options.Cidr;
     var ipRange = IPNetwork2
       .Parse( cidr.ToString() )
@@ -33,19 +25,29 @@ internal abstract class PingSubnetScannerBase : ISubnetScanner {
       .ToList();
 
     var total = ipRange.Count;
-    var completed = 0u;
+    var errors = 0;
     var startedAt = DateTime.Now;
 
     if ( total == 0 ) {
       logger.LogWarning( "Skipping ping scan for CIDR block {Cidr} as it has no usable IP addresses", cidr );
       return new SubnetScanResult {
         Metadata = new Metadata { StartedAt = startedAt, EndedAt = startedAt },
-        Status = ScanResultStatus.Canceled,
+        Status = ScanResultStatus.Error,
+        ErrorMessage = "The subnet has no usable IP addresses to scan.",
         CidrBlock = cidr
       };
     }
 
     logger.LogDebug( "Starting ping scan for CIDR block {Cidr} ({Total} addresses)", cidr, total );
+
+    var progress = new PingScanProgress(
+      cidr,
+      total,
+      startedAt,
+      ArpTables(),
+      LocalMacAddresses.Get(),
+      result => ResultUpdated?.Invoke( this, result )
+    );
 
     await using var rateLimiter = new TokenBucketRateLimiter( new TokenBucketRateLimiterOptions {
       AutoReplenishment = true,
@@ -67,26 +69,17 @@ internal abstract class PingSubnetScannerBase : ISubnetScanner {
         string? hostname = string.Empty;
         if ( success ) {
           logger.LogDebug( "Got reply from {Ip}", ip );
-          hostname = await GetHostNameAsync( ip, 15 );
+          hostname = await HostnameResolver.GetHostNameAsync( ip );
           // Console.WriteLine( hostname );
         }
 
-        pingReplies.Add( ( ip, success, hostname ) );
-
-        Interlocked.Increment( ref completed );
-
-        var intermediateResult = new SubnetScanResult {
-          Metadata = new Metadata { StartedAt = startedAt },
-          Status = ScanResultStatus.InProgress,
-          DiscoveredDevices = ToDiscoveredDevices( pingReplies, ArpTables().Cached ),
-          DiscoveryAttempts = ToDiscoveryAttempts( ipRange, completed ),
-          Progress = new((byte) Math.Ceiling( ( (double) completed / total ) * 100 )),
-          CidrBlock = cidr
-        };
-
-        ResultUpdated?.Invoke( this, intermediateResult );
+        progress.Record( ip, success, hostname );
+      }
+      catch ( OperationCanceledException ) when ( cancellationToken.IsCancellationRequested ) {
+        // Graceful shutdown via cancellation
       }
       catch ( Exception e ) {
+        Interlocked.Increment( ref errors );
         logger.LogError( e, "Error while pinging {Ip}", ip );
       }
     } ).ToList();
@@ -95,74 +88,26 @@ internal abstract class PingSubnetScannerBase : ISubnetScanner {
 
     logger.LogDebug( "Reading ARP cache" );
 
-    var arpTable = ArpTables().Fresh;
-
     var endedAt = DateTime.Now;
-
-    if ( !cancellationToken.IsCancellationRequested ) {
-      Debug.Assert( completed == ipRange.Count, "Not all IPs were pinged" );
-    }
-
-    var result = new SubnetScanResult {
-      Metadata = new Metadata { StartedAt = startedAt, EndedAt = endedAt },
-      Status = ScanResultStatus.Success,
-      DiscoveredDevices = ToDiscoveredDevices( pingReplies, arpTable ),
-      DiscoveryAttempts = ToDiscoveryAttempts( ipRange, (uint) ipRange.Count ),
-      Progress = Percentage.Hundred,
-      CidrBlock = cidr
-    };
-
-    ResultUpdated?.Invoke( this, result );
+    var status = GetStatus( errors, cancellationToken );
+    var result = progress.Complete(
+      status, errors > 0 ? $"Errors occurred while scanning {errors} address(es)." : null, endedAt
+    );
 
     logger?.LogDebug( "Finished ping scan for CIDR block {Cidr}", cidr );
 
     return result;
   }
 
+  private static ScanResultStatus GetStatus( int errors, CancellationToken cancellationToken ) {
+    if ( cancellationToken.IsCancellationRequested ) {
+      return ScanResultStatus.Canceled;
+    }
+
+    return errors > 0 ? ScanResultStatus.Error : ScanResultStatus.Success;
+  }
+
   protected abstract Task<bool> PingAsync( IPAddress ip, ILogger logger, CancellationToken cancellationToken );
 
   protected abstract IArpTableProvider ArpTables();
-
-  private static ImmutableHashSet<IpV4Address> ToDiscoveryAttempts( List<IPAddress> ipRange, uint completed ) {
-    return ipRange.Take( (int) completed ).Select( ip => new IpV4Address( ip ) ).ToImmutableHashSet();
-  }
-
-  private static List<DiscoveredDevice> ToDiscoveredDevices(
-    ConcurrentBag<( IPAddress Ip, bool Success, string? Hostname)> pingReplies,
-    ArpTable arpTable
-  ) {
-    return pingReplies.Where( r => r.Success ).Select( pingReply =>
-      new DiscoveredDevice { Addresses = CreateAddresses( pingReply ) }
-    ).ToList();
-
-    List<IDeviceAddress> CreateAddresses( ( IPAddress Ip, bool Success, string? Hostname) pingReply ) {
-      var list = new List<IDeviceAddress> { new IpV4Address( pingReply.Ip ) };
-
-      if ( !string.IsNullOrWhiteSpace( pingReply.Hostname ) ) {
-        list.Add( new HostnameAddress( pingReply.Hostname ) );
-      }
-
-      if ( arpTable.TryGetValue( pingReply.Ip, out var mac ) ) {
-        list.Add( mac );
-      }
-
-      return list;
-    }
-  }
-
-  private static async Task<string?> GetHostNameAsync( IPAddress ip, int timeoutMs = 1000 ) {
-    var task = Dns.GetHostEntryAsync( ip );
-    if ( await Task.WhenAny( task, Task.Delay( timeoutMs ) ) == task ) {
-      try {
-        return task.Result.HostName;
-      }
-      catch {
-        // Reverse DNS failed
-        return null;
-      }
-    }
-
-    // Timed out
-    return null;
-  }
 }
